@@ -1,0 +1,60 @@
+/* The cockpit's own styles. tokens.css and base.css are the shared base styles; this
+   file loads after them and holds what the board adds. A dark board is a good board: colour is
+   spent only on what changed. Nothing animates, except what a pull to refresh does (Pull.svelte,
+   the pill and the lit rows, only while someone pulls and never with reduced motion asked for). */
+*, *::before, *::after { animation: none !important; transition: none !important; }
+
+a { color: inherit; text-decoration: none; }
+/* A .block clips what overflows it, so the focus ring sits inside its rows. */
+.block a:focus-visible { outline-offset: -2px; }
+
+.badge { display: inline-block; font-size: var(--t-micro); font-weight: 500; line-height: 20px; padding: 0 var(--s2); border-radius: var(--r-s); white-space: nowrap; }
+.badge.small { line-height: 18px; padding: 0 6px; }
+.badge.GO { color: var(--green); background: var(--green-tint); }
+.badge.HOLD { color: var(--amber); background: var(--amber-tint); }
+.badge.FAULT { color: var(--red); background: var(--red-tint); }
+.badge.UNKNOWN { color: var(--dim); background: var(--raised); }
+/* A group that is all well says so in green words alone. */
+.badge.small.GO { background: none; }
+
+/* Buttons: one look, 34px tall and 44 on touch. Primary once per view. */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; min-width: var(--tap); padding: 0 var(--s3); border: 0; border-radius: var(--r-s); background: var(--raised); color: var(--text); font-size: var(--t-body); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.btn.primary { background: var(--accent-tint); color: var(--accent-text); }
+.btn.ghost { background: none; color: var(--dim); }
+.btn:disabled { opacity: .45; cursor: default; }
+@media (hover: hover) { .btn:not(:disabled):hover { background: var(--hover); } }
+@media (pointer: coarse) { .btn { min-height: var(--tap); } }
+
+/* A message that belongs to the page: what happened, and what to do. */
+.banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s3); margin: 0; padding: var(--s2) var(--s3); border-radius: var(--r-s); background: var(--red-tint); color: var(--red); }
+.empty { margin: 0; color: var(--dim); }
+
+/* The cursor is base.css's rule (arrow, a hand on what clicks, the I-beam in fields). The board's own
+   reading text, meant to be copied, gets the I-beam too: a problem's words and its checks, a row's
+   detail and its checks' details, the machine's list (commits, units) and the events. */
+.prob > :is(.head, .body), .prob .sum li, p.detail, .part .pd, .list > span, .event .what { cursor: text; }
+
+/* The section labels, the only capitals on the page. */
+.label { margin: 0; font-size: var(--t-micro); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); }
+
+/* The uptime strip: an hour that was GO is a grey cell, one nobody checked is nearly bare. */
+.strip { display: flex; gap: 2px; height: 12px; }
+.strip i { flex: 1; min-width: 0; }
+.strip i.GO { background: var(--line-strong); }
+.strip i.HOLD { background: var(--amber); }
+.strip i.FAULT { background: var(--red); }
+.strip i.UNKNOWN { background: var(--raised); }
+/* On the board, a past HOLD or FAULT hour is drawn in the dull edge colour; only the newest
+   cell of a row that is in that state right now is bright. The row page's strips stay bright. */
+.row .strip i.HOLD { background: var(--amber-edge); }
+.row .strip i.FAULT { background: var(--red-edge); }
+.row.HOLD .strip i.HOLD:last-child { background: var(--amber); }
+.row.FAULT .strip i.FAULT:last-child { background: var(--red); }
+
+/* Pull to refresh (Pull.svelte): where it is on, the browser's own pull and bounce at the top are off. */
+@media (pointer: coarse) { html.ptr-on, html.ptr-on body { overscroll-behavior-y: none; } }
+/* A row the pull changed, lit once. The !important is what lets it past the rule at the top. */
+@media (prefers-reduced-motion: no-preference) {
+  .ptrnew { animation: ptr-new 550ms ease-out !important; }
+}
+@keyframes ptr-new { 0%, 35% { background: var(--accent-tint); } }

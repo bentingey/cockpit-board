@@ -1,0 +1,26 @@
+/* Shared base styles. Load after tokens.css. */
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: var(--t-body)/1.5 var(--sans); -webkit-text-size-adjust: 100%; }
+button, input, textarea, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.num { font-variant-numeric: tabular-nums; }
+/* iOS zooms into a field whose text is under 16px */
+@media (pointer: coarse) { input, textarea, select { font-size: 16px; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+/* Joined block: a list or card drawn as one thin-outlined box, rows divided by a hairline. */
+.block { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-m); overflow: hidden; }
+.block > * + * { border-top: 1px solid var(--line); }
+/* A list or task title: wraps to two lines at most, then an ellipsis. Put it on
+   the title itself, give a flex child flex: 1 and min-width: 0, and pad its row by half --s3. */
+.title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; }
+
+/* The cursor: an arrow everywhere; the I-beam only where you type or over reading text meant to be
+   copied; a hand on what acts on a click. Text stays selectable: only the cursor changes. An app adds its reading-text
+   classes to the cursor: text list; later rules for one element (grab, crosshair, zoom-in) still win. */
+body { cursor: default; }
+input, textarea, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], pre, code { cursor: text; }
+a[href], button:not(:disabled), summary, select:not(:disabled), label:has(> input[type="checkbox"], > input[type="radio"]),
+input:is([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="color"], [type="file"], [type="range"]):not(:disabled),
+[role="button"], [role="tab"], [role="link"], [role="switch"], [role="option"], [role="menuitem"] { cursor: pointer; }
+:is(input, textarea, select, button):disabled { cursor: default; }

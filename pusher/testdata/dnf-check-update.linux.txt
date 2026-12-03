@@ -1,0 +1,6 @@
+Upgrades
+curl.x86_64                         8.14.1-2.fc44     updates
+firefox.x86_64                      146.0-1.fc44      updates
+libcurl.x86_64                      8.14.1-2.fc44     updates
+python3-requests.noarch             2.32.5-1.fc44     updates
+tzdata.noarch                       2026f-1.fc44      updates

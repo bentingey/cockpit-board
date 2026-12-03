@@ -1,0 +1,16 @@
+	services = {
+		       0      - 	com.apple.backgroundassets.managed.relay.service
+		       0      0 	com.example.ddns
+		    1456      - 	com.apple.kernelmanager_helper
+		       0      - 	com.example.backup-cold
+		     603      - 	com.apple.runningboardd
+		       0      1 	com.apple.wifiFirmwareLoader
+		    1546      0 	com.example.minecraft
+		       0      0 	com.apple.tmp_cleaner
+		   52495      - 	com.example.minecraft-lobby
+		     528      - 	com.apple.fseventsd
+		    1327      1 	com.example.webmap
+		       0      0 	com.example.cockpit-push
+		     709      - 	com.apple.security.cryptexd
+		       0      - 	com.apple.kcproxy
+	}

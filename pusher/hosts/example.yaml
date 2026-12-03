@@ -1,0 +1,14 @@
+# A sample push job: install as ~/.config/cockpit/push.yaml on a machine named myserver, and run
+# cockpit-push -config ~/.config/cockpit/push.yaml from a timer every minute. It sends the facts
+# checks.example.yaml reads. Each command prints the fact's value on its first line and, if it
+# likes, a note on the second; printing nothing makes the row UNKNOWN, never GO.
+# The cockpit's push address: its tailnet name (here cockpit) and the port it listens on.
+url: http://cockpit:7070/api/push
+interval: 1m
+facts:
+  disk.root: df --output=pcent / | tail -1 | tr -d ' '
+  systemd.failed: $COCKPIT_PUSH failed
+  # When the backup's oneshot unit last finished cleanly.
+  backup.nightly.last_ok: $COCKPIT_PUSH unit-last-ok backup-home.service
+  # When updates started waiting (RFC 3339); a check warns when that is too long ago.
+  updates.pending: $COCKPIT_PUSH updates pending

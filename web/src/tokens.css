@@ -1,0 +1,69 @@
+/* Design tokens: colours, type and spacing shared by every page.
+   Warm brown surfaces, a clay accent, Inter at a 13 px body. The board's own colours go in app.css. */
+@font-face { font-family: Inter; font-weight: 400; font-display: swap; src: url("fonts/Inter-Regular.woff2") format("woff2"); }
+@font-face { font-family: Inter; font-weight: 500; font-display: swap; src: url("fonts/Inter-Medium.woff2") format("woff2"); }
+@font-face { font-family: Inter; font-weight: 600; font-display: swap; src: url("fonts/Inter-SemiBold.woff2") format("woff2"); }
+@font-face { font-family: Inter; font-weight: 700; font-display: swap; src: url("fonts/Inter-Bold.woff2") format("woff2"); }
+
+:root {
+  color-scheme: dark;
+
+  /* Surfaces, darkest first. A layer sits one step above what it rests on.
+     Warm brown (Editorial palette). Boxes are thin outlines: a --line border on a --panel. */
+  --bg: #1a1714;
+  --panel: #23201c;
+  --raised: #2e2a25;
+  --hover: #38332d;
+  --line: rgba(255, 240, 220, .09);
+  --line-strong: rgba(255, 240, 220, .2);
+  --veil: rgba(10, 7, 4, .62);
+
+  /* Text. Two greys for words. --faint is for ticks, rules, chevrons, placeholders and disabled
+     things, never for words someone must read. */
+  --text: #f0e9df;
+  --dim: #a39a8c;
+  --faint: #6f675c;
+
+  /* Accent (clay): what you can press, and what is selected. Never a status. */
+  --accent: #e08a5b;
+  --accent-tint: #3b271c;
+  --accent-text: #f2b08c;
+
+  /* Status. Tint is the quiet background, edge is the outline, the plain colour is the text or mark.
+     Green working, amber needs you soon, red failed. */
+  --green: #9cc98a;  --green-tint: #232b1c;  --green-edge: #4a6240;
+  --amber: #e3ba62;  --amber-tint: #382d15;  --amber-edge: #7a6129;
+  --red: #e87f72;    --red-tint: #3a211d;    --red-edge: #86443b;
+  --on-solid: #1a1714;
+
+  /* Type. Inter, 13 px body. Fields on touch screens stay 16. */
+  --sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --t-micro: 11px;
+  --t-small: 11px;
+  --t-dense: 12px;
+  --t-body: 13px;
+  --t-read: 16px;
+  --t-title: 18px;
+  --t-page: 22px;
+  --t-figure: 28px;
+
+  /* Space */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+
+  /* Shape */
+  --r-s: 6px;
+  --r-m: 8px;
+  --r-l: 10px;
+  --shadow: 0 14px 34px rgba(0, 0, 0, .55);
+
+  /* Motion and touch */
+  --fast: 120ms ease;
+  --ease: 180ms cubic-bezier(.2, .9, .25, 1);
+  --tap: 44px;
+}

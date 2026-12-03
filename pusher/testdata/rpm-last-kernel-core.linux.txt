@@ -1,0 +1,3 @@
+kernel-core-7.2.15-200.fc44.x86_64            Tue 20 Jan 2026 10:00:00 AM UTC
+kernel-core-7.2.14-200.fc44.x86_64            Mon 12 Jan 2026 09:30:00 AM UTC
+kernel-core-7.2.13-200.fc44.x86_64            Mon 05 Jan 2026 11:15:00 AM UTC

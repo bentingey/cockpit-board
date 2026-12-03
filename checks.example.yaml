@@ -1,0 +1,47 @@
+# A sample checks.yaml that runs on one machine with the default build (no build tags). Copy it to
+# checks.yaml and change the names. Group order here is board order; docs/design.md, "Defining a
+# check", has every key.
+#
+#   go run ./api -checks checks.example.yaml -machine myserver
+#
+# The pushed rows need a push job (pusher/hosts/example.yaml) on a machine named myserver, and
+# Tailscale on both ends: the cockpit asks tailscaled which node sent each push.
+
+# Settings, each an entry of its own (docs/design.md, "Settings"). The board's clock, UTC without one:
+- timezone: UTC
+# Quiet hours for phone alerts that aren't urgent; leave it out for none.
+# - quiet_hours: "22-07"
+
+# The BACKUPS page's columns: an entry of its own, not a row. A check with covers: names one in column:.
+- backup_columns: [backed-up, offsite, tested]
+
+# Pulled checks: the cockpit's own machine reaches these.
+- name: WEB
+  group: sites
+  checks:
+    - {name: page, http: "https://example.com/", about: the public site}
+    - {name: tls, tcp: "example.com:443", tls: true, about: the site's TLS port}
+
+- name: ROUTER
+  group: home
+  tcp: "192.0.2.1:80"
+  about: the router's admin page
+  on: router
+  reach: true
+
+# Pushed facts: myserver's cockpit-push sends these every minute.
+- name: MYSERVER
+  group: machines
+  where: myserver
+  checks:
+    # node: myserver's stable Tailscale node ID ("ID" in tailscale status --json). A push is
+    # filed only when Tailscale says it came from that node.
+    - {name: reporting, pushes: myserver, node: nEXAMPLE001CNTRL}
+    - {name: disk, from: myserver, fact: disk.root, warn_above: 80%, fault_above: 90%, about: the root disk's use}
+    - {name: failed units, from: myserver, fact: systemd.failed, expect: "0", about: services that failed}
+    - {name: updates, from: myserver, fact: updates.pending, warn_above: 30d, about: how long updates have waited}
+
+- name: BACKUPS
+  group: backups
+  checks:
+    - {name: home, from: myserver, fact: backup.nightly.last_ok, warn_above: 36h, fault_above: 72h, covers: [MYSERVER HOME], column: backed-up, about: the nightly home backup}

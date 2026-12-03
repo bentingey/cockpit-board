@@ -1,0 +1,8 @@
+cockpit.db
+cockpit.db-*
+web/node_modules/
+web/dist/
+maintenance.json*
+build/
+/api/api
+/pusher/pusher
