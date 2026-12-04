@@ -18,7 +18,7 @@ export function dur(ms) {
 export const cycleAge = (board) => (board.cycled_at ? Math.max(0, Date.parse(board.generated_at) - Date.parse(board.cycled_at)) : 0);
 
 // The page's clocks run in the board's zone (checks.yaml's timezone, which the board sends),
-// UTC until the first board arrives.
+// the browser's own zone until the first board arrives.
 let clockFmt, zoneFmt, dayFmt;
 export function setZone(tz) {
   if (!tz || clockFmt?.resolvedOptions().timeZone === tz) return;
@@ -30,7 +30,7 @@ export function setZone(tz) {
   zoneFmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
   dayFmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, month: 'short', day: 'numeric' });
 }
-setZone('UTC');
+setZone(new Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
 
 // "9:59 AM", "Nov 16", and the exact time for a title: "Nov 16, 9:59 AM UTC" (the zone's short name).
 export const hm = (t) => clockFmt.format(t);
