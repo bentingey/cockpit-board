@@ -166,6 +166,9 @@ func sentence(p Row) string {
 	if p.State == UNKNOWN {
 		return "The cockpit can't see " + p.About + ": " + unknownReason(p) + "."
 	}
+	if p.Kind == string(config.Fact) && FailedExit(p.Value) {
+		return about + " can't be read: " + strings.TrimRight(p.Detail, ".") + "."
+	}
 	if p.problem != "" {
 		s := strings.NewReplacer("{value}", p.Value, "{note}", p.note(), "{machine}", p.Machine).Replace(plurals(p.problem, p.Value))
 		return capital(strings.TrimRight(s, ".")) + "."

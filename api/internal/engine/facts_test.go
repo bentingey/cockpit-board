@@ -185,3 +185,27 @@ func TestFutureTimeIsUnknown(t *testing.T) {
 		}
 	}
 }
+
+// A fact program that failed (cockpit-push strict pushes "exit N") reads FAULT with its
+// error, whatever the check counts: never as a count that passes, never as UNKNOWN.
+func TestFactFailedProgram(t *testing.T) {
+	now := time.Now()
+	for _, yaml := range []string{
+		`[{name: T, group: g, from: m, fact: k, warn_above: 0}]`,
+		`[{name: T, group: g, from: m, fact: k, warn_above: 120}]`,
+		`[{name: T, group: g, from: m, fact: k}]`,
+		`[{name: T, group: g, from: m, fact: k, expect: "0"}]`,
+	} {
+		c := factCheck(t, yaml)
+		s := NewFactStore()
+		s.Replace("m", map[string]any{"k": "exit 2"}, map[string]string{"k": "permission denied"}, nil, now, time.Minute)
+		r := evalFact(c, s, now, false)
+		if r.State != FAULT || r.Value != "exit 2" || r.Detail != "its program failed (exit 2): permission denied" {
+			t.Errorf("%s: got %+v", yaml, r)
+		}
+	}
+	// Only the exact mark counts.
+	if !FailedExit("exit -1") || FailedExit("exit") || FailedExit("exited") || FailedExit("0") {
+		t.Error("FailedExit reads the wrong values")
+	}
+}

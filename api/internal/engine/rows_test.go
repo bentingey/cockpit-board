@@ -70,6 +70,24 @@ func TestRowRollUp(t *testing.T) {
 	}
 }
 
+// A failed fact program's panel names the exit and the error, not the check's problem: text,
+// which would read "exit 2" as a count.
+func TestFailedFactPanel(t *testing.T) {
+	e, clk, _ := newEngine(t, `
+- name: JOBS
+  group: apps
+  checks:
+    - {name: collector, from: pc, fact: c, warn_above: 0, about: the job queue reader, problem: "The collector failed {value|check|checks} ({note})"}
+`, probeBy(nil, nil))
+	e.Facts().Replace("pc", map[string]any{"c": "exit 3"}, map[string]string{"c": "queue-read: refused"}, nil, clk.now(), time.Minute)
+	e.Cycle(context.Background())
+	b := e.Board()
+	p := problemOf(b, "apps/JOBS")
+	if p.State != FAULT || p.Head != "The job queue reader can't be read: its program failed (exit 3): queue-read: refused." {
+		t.Errorf("panel: %+v", p)
+	}
+}
+
 func problemOf(b Board, row string) Problem {
 	for _, p := range b.Problems {
 		if p.Row == row {

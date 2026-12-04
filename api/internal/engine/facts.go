@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -215,6 +216,14 @@ func judgeFact(c config.Check, f Fact, ok bool, now time.Time) Result {
 // field of an http reply.
 func judgeValue(c config.Check, value any, now time.Time) Result {
 	r := Result{CheckedAt: now}
+	// A fact program that failed, run through cockpit-push strict, pushes "exit N": a
+	// problem whatever the check counts, never a value to judge.
+	if c.Kind == config.Fact {
+		if s := fmt.Sprint(value); FailedExit(s) {
+			r.State, r.Value, r.Detail = FAULT, s, "its program failed ("+s+")"
+			return r
+		}
+	}
 	// A fact with null_ok can say there is nothing to count down to, or why it can't say.
 	if c.NullOK && c.Kind == config.Fact {
 		s := fmt.Sprint(value)
@@ -341,3 +350,9 @@ func measure(v any, wantDuration, countdown bool, now time.Time) (float64, strin
 	}
 	return 0, "", fmt.Errorf("%v (%T) is not a number", v, v)
 }
+
+var failedExitRE = regexp.MustCompile(`^exit -?[0-9]+$`)
+
+// FailedExit says whether a pushed value is cockpit-push strict's mark of a failed fact
+// program: "exit N".
+func FailedExit(v string) bool { return failedExitRE.MatchString(v) }
