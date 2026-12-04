@@ -1,7 +1,8 @@
 <script>
   import { ago, exact, until, label, WORD, apiPath, why } from './lib.js';
+  import overlay from '$overlay';
 
-  let { problems, groups = [], dismissed = [], maintenance = [], all = false, now, refresh } = $props();
+  let { problems, groups = [], dismissed = [], maintenance = [], extra, all = false, now, refresh } = $props();
 
   let busy = $state('');
   let failed = $state({ row: '', text: '' });
@@ -98,6 +99,8 @@
 {/snippet}
 
 <div class="probs">
+  <!-- An overlay's buttons: once for the whole list, and on each panel beside DISMISS. -->
+  {#if overlay.ProblemActions}<overlay.ProblemActions p={null} {problems} {all} {extra} {now} {refresh} />{/if}
   {#each problems as p (p.row)}
     {@const at = Date.parse(p.at || p.since)}
     <div class="prob {p.state}" role="status">
@@ -114,6 +117,7 @@
           {@render chevron(details[p.row])}
         </button>
         <div class="side">
+          {#if overlay.ProblemActions}<overlay.ProblemActions {p} {problems} {all} {extra} {now} {refresh} />{/if}
           <button class="btn" type="button" disabled={busy === p.row} onclick={() => send('dismiss', p.row)}>{failed.row === p.row ? 'Try again' : 'Dismiss'}</button>
         </div>
       </div>

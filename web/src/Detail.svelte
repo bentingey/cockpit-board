@@ -1,4 +1,5 @@
 <script>
+  import overlay from '$overlay';
   import { dur, clock, day, hm, exact, since, value, drawn, label, WORD, why, apiPath, action, MAINT } from './lib.js';
 
   let { id, now } = $props();
@@ -144,7 +145,7 @@
     <!-- The machine's own list for the row's lead check, such as a machine's failed units. -->
     {#if !lost && lead?.list?.length}
       <section>
-        <header><h2 class="label">{lead.name}</h2><span class="meta num">{lead.list.length}</span></header>
+        <header><h2 class="label">{overlay.listTitles?.[lead.target] ?? lead.name}</h2><span class="meta num">{lead.list.length}</span></header>
         <div class="list">
           {#each lead.list as line, i (i)}
             {@const [what, who, ...rest] = line.split('\t')}
@@ -191,7 +192,7 @@
     <!-- The cockpit runs nothing: the link starts a terminal on the machine it's read on. -->
     {#if act}
       <div class="action">
-        <a class="btn primary" href={act.href} title={`Opens ${act.href}`}>{act.text}</a>
+        <a class="btn primary" href={act.href} title={act.title}>{act.text}</a>
       </div>
     {/if}
   {/if}

@@ -1,4 +1,5 @@
 // Formatting shared by the board and the detail view.
+import overlay from '$overlay';
 
 export const SEVERITY = { GO: 0, HOLD: 1, UNKNOWN: 2, FAULT: 3 };
 
@@ -51,13 +52,16 @@ export function ago(ms, now = Date.now()) {
 }
 
 // checks.yaml names rows and servers in capitals; the board says them as words.
-// Names that don't read right in sentence case go here as they should be said.
+// Names that don't read right in sentence case go here as they should be said; an overlay adds
+// its own (labels), and words it writes its own way inside any name (words).
 const NAMES = {
   NAS: 'NAS', TLS: 'TLS', DNS: 'DNS',
 };
 export function label(name) {
-  if (NAMES[name]) return NAMES[name];
-  const s = name.toLowerCase();
+  const said = overlay.labels?.[name] ?? NAMES[name];
+  if (said) return said;
+  let s = name.toLowerCase();
+  for (const [word, as] of Object.entries(overlay.words ?? {})) s = s.replaceAll(word, as);
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
@@ -127,7 +131,8 @@ export const href = (id) => `#/row/${encodeURIComponent(id)}`;
 // the button's words.
 export function action(row) {
   if (!row.action || (row.state !== 'HOLD' && row.state !== 'FAULT')) return null;
-  return { href: `cockpit-run://${row.action}`, text: label(row.action.replaceAll('-', ' ').toUpperCase()) };
+  const href = `cockpit-run://${row.action}`;
+  return { href, text: label(row.action.replaceAll('-', ' ').toUpperCase()), title: overlay.actionTitle ?? `Opens ${href}` };
 }
 
 // The API's path for a row: group/name, each part escaped.

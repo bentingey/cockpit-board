@@ -1,10 +1,12 @@
 <script>
   import { href, dur, label, WORD, MAINT } from './lib.js';
   import Footer from './Footer.svelte';
+  import overlay from '$overlay';
 
   let { board, lost, ranAt, now } = $props();
 
-  const COLUMNS = [
+  // [key, label, short label]; an overlay may give its own (backupColumns).
+  const COLUMNS = overlay.backupColumns ?? [
     ['backed-up', 'Backed up', 'Copy'],
     ['offsite', 'Offsite', 'Offsite'],
     ['tested', 'Tested', 'Tested'],

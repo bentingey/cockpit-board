@@ -246,6 +246,27 @@ pattern's up to its first wildcard, so `POST /api/start/{group}/{name}` covers a
 state goes in package-level variables in your files: `server` has no field for it. `onStart`
 runs before strict mode is set, so read `s.strict` in a handler, not there.
 
+**Web.** The page imports `$overlay`, which `web/vite.config.js` points at
+`web/overlay/index.js` when that file exists, and otherwise at `web/src/overlay.js`, which exports
+an empty object. Your `index.js` default-exports an object with any of these:
+
+| Field | What it does |
+|---|---|
+| `labels`, `words` | names, and words inside names, that `label()` should write your way |
+| `actionTitle` | the tooltip on a row's action button |
+| `listTitles` | `{fact target: heading}` over a check's list on the row page |
+| `backupColumns` | the BACKUPS page's columns, `[key, label, short label]` each |
+| `groups(groups)` | the groups drawn as rows, to take some out or merge them |
+| `gauges(row, open)` | a row's meters, or `undefined` for the default |
+| `hideValue(row)` | true leaves a row's value out of its line, when a panel shows it |
+| `Panels` | a component drawn above the rows (below them on a phone with a problem) |
+| `ProblemActions` | a component for buttons on each problem panel and once above the list |
+
+`web/src/overlay.js` lists the props each component gets. A component reads what your Go code
+added to the board from `board.extra` (`extra` in `ProblemActions`). Overlay code that imports
+`web/src/lib.js` must not call it at module top level: the two load as a cycle. `ProblemActions` is drawn once per panel, so state shared between its instances needs a
+module-level store, and overlay components carry their own CSS.
+
 ## Visual language
 
 The load-bearing rule: **a dark board is a good board.** All-clear spends no colour: green

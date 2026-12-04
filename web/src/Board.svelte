@@ -2,6 +2,7 @@
   import Problems from './Problems.svelte';
   import Footer from './Footer.svelte';
   import Gauges from './Gauges.svelte';
+  import overlay from '$overlay';
   import { SEVERITY, WORD, MAINT, dur, shown, note, since, uptime, href, action, drawn, label } from './lib.js';
 
   let { board, lost, ranAt, now, phone, refresh } = $props();
@@ -15,12 +16,18 @@
   const isServer = (r) => (r.parts?.length ? r.parts : [r]).some((p) => p.kind === 'minecraft');
   const serverGroup = (g) => g.rows.length > 0 && g.rows.every(isServer);
   let servers = $derived((board?.groups ?? []).find(serverGroup)?.rows ?? []);
-  let groups = $derived((board?.groups ?? []).filter((g) => !serverGroup(g)));
+  // An overlay may take groups out (to draw them in its own panels) or merge them.
+  let groups = $derived.by(() => {
+    const all = (board?.groups ?? []).filter((g) => !serverGroup(g));
+    return overlay.groups ? overlay.groups(all) : all;
+  });
+  // A row whose value an overlay's panel shows instead leaves it out of its line.
+  const hidden = (r) => !!overlay.hideValue?.(r);
 
   // A machine's meters: closed, only the ones out of their normal band or with no reading, so
   // nothing wrong is hidden. MACHINES' heading opens every meter.
   let machinesOpen = $state(false);
-  const gaugesFor = (r) => (machinesOpen ? (r.gauges ?? []) : (r.gauges ?? []).filter((g) => g.value == null || g.band !== 'normal'));
+  const gaugesFor = (r) => overlay.gauges?.(r, machinesOpen) ?? (machinesOpen ? (r.gauges ?? []) : (r.gauges ?? []).filter((g) => g.value == null || g.band !== 'normal'));
 
   // What a server line says. A server that answered says its count even at 0/10; one that
   // didn't says DOWN or NO DATA, never a count, so unreachable can't pass for empty.
@@ -76,6 +83,7 @@
   });
 
   function phoneValue(r) {
+    if (hidden(r)) return '';
     const v = shown(r);
     if (v) return v;
     if (r.off) return 'Off';
@@ -93,7 +101,7 @@
   {#if a}
     <div class="acted {st}">
       {@render link()}
-      <a class="btn" href={a.href} title={`Opens ${a.href}`}>{a.text}</a>
+      <a class="btn" href={a.href} title={a.title}>{a.text}</a>
     </div>
   {:else}
     {@render link()}
@@ -103,10 +111,10 @@
 {#snippet row(r, mc)}
   {@const st = lost ? 'UNKNOWN' : drawn(r)}
   {#snippet link()}
-  <a class="row {st}" class:lost class:live={!!shown(r) && !r.plain && !r.asleep && !r.maintenance} href={href(r.id)} title={r.detail}>
+  <a class="row {st}" class:lost class:live={!!shown(r) && !r.plain && !r.asleep && !r.maintenance && !hidden(r)} href={href(r.id)} title={r.detail}>
     <i class="rule"></i>
     <span class="name title">{label(r.name)}</span>
-    <span class="val">{mc ? players(r).count : phone ? phoneValue(r) : shown(r)}</span>
+    <span class="val">{mc ? players(r).count : phone ? phoneValue(r) : hidden(r) ? '' : shown(r)}</span>
     <span class="strip">
       {#each r.strip ?? Array(24).fill('UNKNOWN') as s, i (i)}<i class={lost ? 'UNKNOWN' : s}></i>{/each}
     </span>
@@ -146,7 +154,7 @@
 {/snippet}
 
 {#if board && !lost && (board.problems.length || board.dismissed?.length || board.maintenance?.length)}
-  <Problems problems={board.problems} groups={board.groups} dismissed={board.dismissed ?? []} maintenance={board.maintenance ?? []} all {now} {refresh} />
+  <Problems problems={board.problems} groups={board.groups} dismissed={board.dismissed ?? []} maintenance={board.maintenance ?? []} extra={board.extra} all {now} {refresh} />
 {/if}
 
 <!-- The folded MINECRAFT line: each count opens its server. -->
@@ -191,11 +199,18 @@
   </section>
 {/if}
 
+<!-- An overlay's own panels. On a phone with something wrong they go below the rows: they are
+     information. -->
+{#if board && overlay.Panels && !(phone && board.state !== 'GO')}
+  <overlay.Panels {board} {lost} {now} {phone} />
+{/if}
+
 {#if board}
   {#if phone}
     <div class="groups">{#each ordered as g (g.name)}{@render group(g)}{/each}</div>
     {#if board.state !== 'GO'}
       {#if mcFold}{@render mcLine()}{/if}
+      {#if overlay.Panels}<overlay.Panels {board} {lost} {now} {phone} />{/if}
     {/if}
   {:else}
     <div class="groups two">

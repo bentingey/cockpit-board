@@ -139,7 +139,7 @@
       <Services {now} {board} />
     {:else if page.name === 'ack'}
       {#if acking.length}
-        <Problems problems={acking} groups={board?.groups} {now} refresh={poll} />
+        <Problems problems={acking} groups={board?.groups} extra={board?.extra} {now} refresh={poll} />
       {:else if held}
         <p class="gone">In maintenance until {until(Date.parse(held), now)}. <a href="#/">Back to board</a></p>
       {:else if gone}
