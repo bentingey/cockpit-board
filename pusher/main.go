@@ -25,6 +25,7 @@
 //	cockpit-push scrub last-ok|problems MOUNT...  btrfs scrubs: the last clean one, and how many went wrong
 //	cockpit-push cpu                      how busy the processors were since the last push
 //	cockpit-push temp CHIP LABEL          one temperature sensor, "66 C" (Linux)
+//	cockpit-push strict COMMAND [ARG...]  COMMAND's output, or "exit N" and its error when it fails
 //
 // A build with -tags overlay may add helpers of its own: files tagged overlay register them in
 // helpers, and may set launchdLabels (launchd_default.go is the untagged default).
@@ -140,6 +141,8 @@ func main() {
 			exit(cpu(os.Args[2:], time.Now()))
 		case "temp":
 			exit(temp(os.Args[2:]))
+		case "strict":
+			exit(strict(os.Args[2:]))
 		}
 		if h, ok := helpers[os.Args[1]]; ok {
 			exit(h(os.Args[2:]))

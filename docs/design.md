@@ -48,7 +48,10 @@ Why push rather than the cockpit SSHing in:
 3. **It survives the machine being unreachable** in a way a pull can't diagnose: the board
    says it stopped hearing, not guessing whether the box or the network is at fault.
 
-A pushed fact older than three times its push interval is `UNKNOWN`. The cockpit knows which
+A pushed fact older than three times its push interval is `UNKNOWN`. A fact whose own program
+fails should not pass for a value either: run it as `cockpit-push strict COMMAND`, which pushes
+`exit N` and the program's first error line when it exits non-zero, and the board reads that as
+`FAULT`. The cockpit knows which
 machine sent a push from Tailscale's WhoIs (the node's name), so a pusher needs no token of
 its own on a tailnet. A push from the cockpit's own machine needs a shared secret instead.
 
