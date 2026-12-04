@@ -54,7 +54,7 @@ type viaCaddyKey struct{}
 
 // ViaCaddy says whether the request came in through FromCaddy, that is, on Caddy's socket with an
 // address Caddy vouched for. The owner-only writes check it, so a path that skipped FromCaddy
-// (a wiring mistake, a new listener) can't leave a note or dismiss a panel.
+// (a wiring mistake, a new listener) can't make an owner write such as dismissing a panel.
 func ViaCaddy(r *http.Request) bool {
 	v, _ := r.Context().Value(viaCaddyKey{}).(bool)
 	return v
@@ -89,8 +89,8 @@ func FromCaddy(self Self, selfOK func(*http.Request) bool, next http.Handler) ht
 }
 
 // OnLoopback wraps a TCP listener's handler in strict mode. A header that names a client is
-// refused whatever it says, and so is any route owner says is the owner's alone (the
-// notes, DISMISS and RESTORE, the briefs): a process here could otherwise talk its way in.
+// refused whatever it says, and so is any route owner says is the owner's alone (such as
+// DISMISS and RESTORE, the briefs): a process here could otherwise talk its way in.
 func OnLoopback(owner func(*http.Request) bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for _, h := range []string{"X-Forwarded-For", "Forwarded", "X-Real-Ip"} {
