@@ -3,14 +3,16 @@ package main
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"text/template"
 )
 
 // The words of an agent brief that belong to one owner's setup (how to reach a machine, where its logs are, the
 // standing rules) come from a template file given with -brief. It may define any of these templates; the ones it
-// leaves out keep the built-in default below:
+// leaves out keep the built-in default below (an extension may add more: extraBriefParts in api/hooks.go):
 //
 //	dismissed  the line a dismissed panel's brief starts its problem with
 //	rownote    a line or more right under a row's heading: .Row (its ID); empty for most rows
@@ -41,6 +43,17 @@ var briefNames = map[string]bool{"dismissed": true, "rownote": true, "log": true
 // templates replaces the default's of that name. A file that defines any other name is refused.
 func loadBriefText(path string) (*template.Template, error) {
 	t := template.Must(template.New("brief").Option("missingkey=error").Parse(defaultBriefText))
+	names := []string{"dismissed", "rownote", "log", "footer"}
+	for _, name := range slices.Sorted(maps.Keys(extraBriefParts)) {
+		p := extraBriefParts[name]
+		if briefNames[name] || name == "brief" {
+			return nil, fmt.Errorf("brief part %q: the core already has one by that name", name)
+		}
+		if _, err := t.New(name).Parse(p.Default); err != nil {
+			return nil, fmt.Errorf("brief part %q: %v", name, err)
+		}
+		names = append(names, name)
+	}
 	if path == "" {
 		return t, nil
 	}
@@ -53,8 +66,8 @@ func loadBriefText(path string) (*template.Template, error) {
 		return nil, err
 	}
 	for _, d := range alone.Templates() {
-		if !briefNames[d.Name()] {
-			return nil, fmt.Errorf("%s: defines %q; a brief template may define only dismissed, rownote, log and footer", path, d.Name())
+		if _, extra := extraBriefParts[d.Name()]; !briefNames[d.Name()] && !extra {
+			return nil, fmt.Errorf("%s: defines %q; a brief template may define only %s", path, d.Name(), strings.Join(names, ", "))
 		}
 	}
 	if _, err := t.New("file").Parse(string(b)); err != nil {
@@ -63,6 +76,9 @@ func loadBriefText(path string) (*template.Template, error) {
 	// Each template runs once on sample data, so one that asks for a field it isn't given fails here, at start.
 	sample := map[string]map[string]string{"dismissed": nil, "rownote": {"Row": ""},
 		"log": {"Machine": "", "Unit": ""}, "footer": {"What": "", "Generated": ""}}
+	for name, p := range extraBriefParts {
+		sample[name] = p.Sample
+	}
 	for name, data := range sample {
 		if err := t.ExecuteTemplate(io.Discard, name, data); err != nil {
 			return nil, err

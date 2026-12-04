@@ -217,6 +217,35 @@ Go so the host runs one file with no interpreter and nothing that rots; its conc
 every check in parallel with per-check timeouts. Svelte because the board grows and the build
 step costs nothing at run time: it runs on your own computer, not on the host.
 
+## Extending the cockpit
+
+You can run the cockpit as it is and skip this section. It is for a fork that adds features of
+its own, such as a button that starts something on another machine, while keeping the core files
+identical to this repo so it can merge each update cleanly. Each hook below defaults to nothing,
+and nothing here changes the plain build.
+
+**Go.** Put your code in files of `package main` under `api/`, behind a build tag
+(`//go:build overlay`) so `go build -tags overlay ./api` adds it. Set the hooks from an `init`
+function. They live in `api/hooks.go`:
+
+| Hook | What it does |
+|---|---|
+| package-level `flag.String(...)` | your own flags, parsed with the rest (no hook needed) |
+| `onStart` | runs once the server is built, before it serves: read your flags and credentials |
+| `extraRoutes` | adds routes beside the reader's, behind the device allowlist |
+| `s.ownerRoute(mux, pattern, h)` | registers, from `extraRoutes`, a route only the owner may use |
+| `boardExtra` | fills `extra` in `GET /api/board`, for your page code. Every reader of the board gets it, so never put a secret there; with nothing added the board has no `extra` |
+| `briefWraps` | changes a row's brief (key `group/NAME`) or the whole board's (`all`) before it is served |
+| `extraBriefParts` | more templates a `-brief` file may define, each with a default and sample data |
+
+Add every write and every owner-only route with `s.ownerRoute`. It does what DISMISS does in
+one call: strict mode never serves the path on a TCP listener, and a write must come from the
+board's own page (`sameOrigin`) and, in strict mode, through the proxy. The owner's path is the
+pattern's up to its first wildcard, so `POST /api/start/{group}/{name}` covers all of
+`/api/start/`. A route added with a bare `mux.HandleFunc` has none of these checks. Your own
+state goes in package-level variables in your files: `server` has no field for it. `onStart`
+runs before strict mode is set, so read `s.strict` in a handler, not there.
+
 ## Visual language
 
 The load-bearing rule: **a dark board is a good board.** All-clear spends no colour: green

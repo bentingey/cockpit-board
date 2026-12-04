@@ -87,6 +87,14 @@ launchd. The flags you will want (`cockpit -h` lists all):
 
 `cockpit maintenance start 15m <row or machine>` quiets rows while you work on them.
 
+A fact whose program fails should not pass for a value. Run it as `cockpit-push strict COMMAND`
+in `push.yaml`: when the program exits non-zero it pushes `exit N` and the first error line, and
+the board shows the row as `FAULT`.
+
+To add features of your own, such as a button or an extra panel, keep the core files as they are
+and put your code beside them: Go files behind a build tag and a `web/overlay/index.js`. The hooks
+are in [docs/design.md](docs/design.md#extending-the-cockpit).
+
 ## Layout
 
 | Path | What |

@@ -132,6 +132,9 @@ func main() {
 	go e.Run(ctx)
 
 	s := &server{e: e, hist: hist, alerts: alerts, web: *web, heartbeat: hb.state, maintenance: maintenancePath(*checks)}
+	for _, f := range onStart {
+		f(s)
+	}
 	if *socket != "" {
 		s.pushSecret = credential("cockpit-push-secret")
 		if s.pushSecret == "" {
@@ -212,6 +215,8 @@ type server struct {
 	// on that host, so the address alone proves nothing.
 	// Empty refuses the cockpit host's own push.
 	pushSecret string
+	// ownerExact and ownerPrefixes are the paths extensions registered with ownerRoute.
+	ownerExact, ownerPrefixes []string
 }
 
 // handler is the whole server: pushes are let in by machine name, everything else by
@@ -261,6 +266,23 @@ func (s *server) maintain(b *engine.Board) {
 	}
 }
 
+// boardJSON is the board as GET /api/board serves it: with "extra" when an extension adds to it
+// (boardExtra).
+func (s *server) boardJSON() any {
+	b := s.board()
+	if len(boardExtra) == 0 {
+		return b
+	}
+	extra := map[string]any{}
+	for _, f := range boardExtra {
+		f(s, extra)
+	}
+	return struct {
+		engine.Board
+		Extra map[string]any `json:"extra,omitempty"`
+	}{b, extra}
+}
+
 // routes is what a reader sees: the board, one row's history, the SERVICES tab, the
 // agent's brief, the page, and the one write: acknowledging a phone alert.
 func (s *server) routes() http.Handler {
@@ -276,7 +298,7 @@ func (s *server) routes() http.Handler {
 		})
 	}
 	mux.HandleFunc("GET /api/board", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, s.board())
+		writeJSON(w, s.boardJSON())
 	})
 	// One row with its checks and history, for the row-detail view.
 	mux.HandleFunc("GET /api/rows/{group}/{name}", func(w http.ResponseWriter, r *http.Request) {
@@ -316,7 +338,7 @@ func (s *server) routes() http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Write([]byte(brief(b, row, d, s.e.Services(), time.Now())))
+		w.Write([]byte(s.wrapBrief(id, brief(b, row, d, s.e.Services(), time.Now()), time.Now())))
 	})
 	// The same for the whole board: every current problem in one brief.
 	mux.HandleFunc("GET /api/brief/all", func(w http.ResponseWriter, r *http.Request) {
@@ -329,7 +351,7 @@ func (s *server) routes() http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Write([]byte(out))
+		w.Write([]byte(s.wrapBrief("all", out, time.Now())))
 	})
 	// DISMISS takes a panel off the board and silences its phone alerts until the problem
 	// changes or the row recovers; RESTORE puts it back. Writes, so besides the allowlist
@@ -382,6 +404,9 @@ func (s *server) routes() http.Handler {
 		}
 		writeJSON(w, map[string]bool{"ok": true})
 	})
+	for _, f := range extraRoutes {
+		f(s, mux)
+	}
 	return mux
 }
 

@@ -33,11 +33,11 @@ func (s *server) selfPush(r *http.Request) bool {
 }
 
 // isOwnerRoute is what only the owner may do, so a TCP listener never serves it: DISMISS and
-// RESTORE, and the briefs.
-func isOwnerRoute(r *http.Request) bool {
+// RESTORE, the briefs, and what an extension registered with ownerRoute.
+func (s *server) isOwnerRoute(r *http.Request) bool {
 	p := r.URL.Path
 	return strings.HasPrefix(p, "/api/dismiss/") || strings.HasPrefix(p, "/api/restore/") ||
-		strings.HasPrefix(p, "/api/brief/")
+		strings.HasPrefix(p, "/api/brief/") || s.ownerExtra(p)
 }
 
 // strictHandlers is the handler for Caddy's socket, where X-Forwarded-For is believed and
@@ -46,7 +46,7 @@ func isOwnerRoute(r *http.Request) bool {
 func (s *server) strictHandlers(whois tailnet.WhoIs, allow string, self tailnet.Self) (caddy, loopback http.Handler) {
 	s.strict = true
 	inner := s.handler(whois, allow)
-	return tailnet.FromCaddy(self, s.selfPush, inner), tailnet.OnLoopback(isOwnerRoute, inner)
+	return tailnet.FromCaddy(self, s.selfPush, inner), tailnet.OnLoopback(s.isOwnerRoute, inner)
 }
 
 // serveStrict runs the cockpit on Caddy's socket and, if there is one, a loopback port.
