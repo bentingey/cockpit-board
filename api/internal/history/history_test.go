@@ -240,3 +240,29 @@ func TestMaintenanceIsLoggedAndCountedUnknown(t *testing.T) {
 		t.Errorf("a red cell during maintenance: %s", s)
 	}
 }
+
+// The board read asks for every check's hours since a time, so it must not scan the table.
+func TestHourlyReadUsesTheHourIndex(t *testing.T) {
+	h, err := Open(filepath.Join(t.TempDir(), "h.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	rows, err := h.DB().Query(`EXPLAIN QUERY PLAN SELECT check_id, hour, go, hold, fault, unknown FROM hourly WHERE hour >= ?`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if got := strings.Join(plan, "; "); !strings.Contains(got, "hourly_by_hour") {
+		t.Errorf("the hours query does not use the hour index: %s", got)
+	}
+}

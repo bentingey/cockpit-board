@@ -236,6 +236,14 @@ func (e *Engine) Run(ctx context.Context) {
 // once a day one came back 502, most likely because the app's socket queue holds five.
 func (e *Engine) Cycle(ctx context.Context) { e.cycle(ctx) }
 
+// CycleWait is Cycle that returns once every check it started has answered, then judges the
+// stored facts again, as the first cycle does. A check that outlives its limit is left behind.
+// Tests use it in place of a sleep.
+func (e *Engine) CycleWait(ctx context.Context) {
+	running, limit := e.cycle(ctx)
+	e.settle(ctx, running, limit)
+}
+
 // cycle is Cycle. It also returns the checks it started, and how long the slowest of
 // them may take to answer.
 func (e *Engine) cycle(ctx context.Context) (*sync.WaitGroup, time.Duration) {

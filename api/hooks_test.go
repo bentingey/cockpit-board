@@ -48,8 +48,7 @@ func hookServerOf(t *testing.T) (*httptest.Server, *server) {
 		t.Fatal(err)
 	}
 	hist, _ := history.Open(":memory:")
-	e.Cycle(context.Background())
-	time.Sleep(50 * time.Millisecond)
+	e.CycleWait(context.Background())
 	s := &server{e: e, hist: hist}
 	srv := httptest.NewServer(s.routes())
 	t.Cleanup(srv.Close)

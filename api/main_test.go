@@ -157,8 +157,7 @@ func TestAckBriefServices(t *testing.T) {
 	hist, _ := history.Open(":memory:")
 	e.Facts().Replace("server", map[string]any{"app.sync": "broken", "units": "2"}, nil,
 		map[string][]string{"units": {"app\tup\t", "stray\tup\t"}}, time.Now(), time.Minute)
-	e.Cycle(context.Background())
-	time.Sleep(50 * time.Millisecond)
+	e.CycleWait(context.Background())
 	alerts, err := alert.New(hist.DB(), nil, "https://cockpit.example", time.Now, t.Logf)
 	if err != nil {
 		t.Fatal(err)
@@ -263,8 +262,7 @@ func TestCombinedBrief(t *testing.T) {
 		t.Fatal(err)
 	}
 	hist, _ := history.Open(":memory:")
-	e.Cycle(context.Background())
-	time.Sleep(50 * time.Millisecond)
+	e.CycleWait(context.Background())
 	srv := httptest.NewServer((&server{e: e, hist: hist}).routes())
 	defer srv.Close()
 

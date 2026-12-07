@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS hourly (
 	unknown  REAL    NOT NULL DEFAULT 0,
 	PRIMARY KEY (check_id, hour)
 );
+CREATE INDEX IF NOT EXISTS hourly_by_hour ON hourly (hour);
 CREATE TABLE IF NOT EXISTS samples (
 	check_id TEXT    NOT NULL,
 	at       INTEGER NOT NULL,
