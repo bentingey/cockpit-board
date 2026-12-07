@@ -11,7 +11,7 @@
 // Helpers for fact commands, which reach this binary as $COCKPIT_PUSH:
 //
 //	cockpit-push last-log FILE REGEXP     when the last line matching REGEXP was logged
-//	cockpit-push unit-last-ok [--user] UNIT   when a oneshot unit last finished cleanly
+//	cockpit-push unit-last-ok [--user] UNIT...   when oneshot units last finished cleanly, one line each
 //	cockpit-push weekday-missed [--user] UNIT HH:MM   Mon-Fri runs missed since the last clean one
 //	cockpit-push units [--label PREFIX[=NAME]]...   this machine's services and jobs, for the SERVICES tab
 //	cockpit-push failed [--ignore UNIT]... [--label PREFIX[=NAME]]...   how many units failed, and which
@@ -24,6 +24,7 @@
 //	cockpit-push disk-health [NAME=]DEVICE...  how many disks fail SMART, show early signs or can't be read
 //	cockpit-push scrub last-ok|problems MOUNT...  btrfs scrubs: the last clean one, and how many went wrong
 //	cockpit-push cpu                      how busy the processors were since the last push
+//	cockpit-push mem                      memory in use, "41%" then "6.5 of 15.6 GB in use" (Linux)
 //	cockpit-push temp CHIP LABEL          one temperature sensor, "66 C" (Linux)
 //	cockpit-push strict COMMAND [ARG...]  COMMAND's output, or "exit N" and its error when it fails
 //
@@ -139,6 +140,8 @@ func main() {
 			exit(every(os.Args[2:]))
 		case "cpu":
 			exit(cpu(os.Args[2:], time.Now()))
+		case "mem":
+			exit(mem(os.Args[2:]))
 		case "temp":
 			exit(temp(os.Args[2:]))
 		case "strict":
@@ -283,18 +286,25 @@ func collect(commands map[string]string, self string) (facts, notes map[string]s
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	batch := newUnitBatch(commands)
 	for _, key := range keys {
 		wg.Add(1)
 		go func(key, command string) {
 			defer wg.Done()
 			ctx, cancel := context.WithTimeout(context.Background(), timeoutFor(command))
 			defer cancel()
-			cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
-			cmd.Env = env
-			cmd.WaitDelay = time.Second
 			var stderr bytes.Buffer
-			cmd.Stderr = &stderr
-			out, err := cmd.Output()
+			var out []byte
+			var err error
+			if unit, user, ok := batch.has(command); ok {
+				out, err = batch.read(ctx, unit, user)
+			} else {
+				cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
+				cmd.Env = env
+				cmd.WaitDelay = time.Second
+				cmd.Stderr = &stderr
+				out, err = cmd.Output()
+			}
 			value, note, list := firstLines(out)
 			if value == "" {
 				var ee *exec.ExitError
@@ -316,6 +326,84 @@ func collect(commands map[string]string, self string) (facts, notes map[string]s
 	}
 	wg.Wait()
 	return facts, notes, lists
+}
+
+// unitBatch answers the facts that are exactly `$COCKPIT_PUSH unit-last-ok [--user] UNIT`
+// without a shell and a helper process each: one `systemctl show` reads every such unit
+// (per user or system manager), and each fact then takes its unit's time from that. The
+// value is what the helper would print. Any other command, or one with odd characters in
+// the unit name, runs as a shell line as before.
+type unitBatch struct{ groups map[bool]*unitGroup } // by: user manager?
+
+// unitGroup is the units of one manager and what systemctl said about them.
+type unitGroup struct {
+	units []string
+	once  sync.Once
+	props map[string]map[string]string
+	errs  map[string]error
+}
+
+var unitNameRe = regexp.MustCompile(`^[A-Za-z0-9@:._][A-Za-z0-9@:._-]*$`)
+
+// parseUnitLastOK reads a fact command that is a single plain unit-last-ok call.
+func parseUnitLastOK(command string) (unit string, user, ok bool) {
+	f := strings.FieldsFunc(command, func(r rune) bool { return r == ' ' || r == '\t' })
+	if len(f) < 3 || f[0] != "$COCKPIT_PUSH" || f[1] != "unit-last-ok" {
+		return "", false, false
+	}
+	f = f[2:]
+	if f[0] == "--user" {
+		user, f = true, f[1:]
+	}
+	if len(f) != 1 || !unitNameRe.MatchString(f[0]) {
+		return "", false, false
+	}
+	return f[0], user, true
+}
+
+func newUnitBatch(commands map[string]string) *unitBatch {
+	b := &unitBatch{groups: map[bool]*unitGroup{false: {}, true: {}}}
+	seen := map[string]bool{}
+	for _, c := range commands {
+		if unit, user, ok := parseUnitLastOK(c); ok && !seen[fmt.Sprint(user, unit)] {
+			seen[fmt.Sprint(user, unit)] = true
+			b.groups[user].units = append(b.groups[user].units, unit)
+		}
+	}
+	return b
+}
+
+func (b *unitBatch) has(command string) (unit string, user, ok bool) {
+	return parseUnitLastOK(command)
+}
+
+// read is what `cockpit-push unit-last-ok [--user] UNIT` would print, or its error.
+func (b *unitBatch) read(ctx context.Context, unit string, user bool) ([]byte, error) {
+	g := b.groups[user]
+	g.once.Do(func() {
+		g.props, g.errs = showEach(ctx, g.units, user)
+	})
+	if err := g.errs[unit]; err != nil {
+		return nil, err
+	}
+	type result struct {
+		t   time.Time
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		t, err := lastOKFrom(unit, user, g.props[unit])
+		done <- result{t, err}
+	}()
+	select {
+	case r := <-done:
+		if r.err != nil {
+			return nil, r.err
+		}
+		return []byte(r.t.Format(time.RFC3339) + "\n"), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // firstLines returns the first two lines of b that aren't blank, then the rest of them.
@@ -417,43 +505,114 @@ func lastMatch(path string, re *regexp.Regexp, tail int64) (string, error) {
 	}
 }
 
-// unitLastOK prints, as RFC 3339, when a oneshot systemd unit last finished cleanly.
+// unitLastOK prints, as RFC 3339, when each named oneshot systemd unit last finished cleanly,
+// one line per unit in the order given, from one systemctl call. A unit with no clean finish
+// on record gets an empty line and is named on stderr; the exit status is then 1. A fact
+// takes one unit, since an empty line is not a value.
 // systemd only remembers the latest run, so each clean finish is saved in a state file
 // and the saved time is printed even after a failed run: a failing job's last_ok then
 // ages, which is what its thresholds watch.
 func unitLastOK(args []string) error {
-	user := len(args) == 2 && args[0] == "--user"
+	user := len(args) > 0 && args[0] == "--user"
 	if user {
 		args = args[1:]
 	}
-	if len(args) != 1 {
-		return errors.New("usage: unit-last-ok [--user] UNIT")
+	if len(args) == 0 {
+		return errors.New("usage: unit-last-ok [--user] UNIT...")
 	}
-	stamp, err := lastOK(args[0], user)
-	if err != nil {
-		return err
+	props, errs := showEach(context.Background(), args, user)
+	var bad []string
+	for _, unit := range args {
+		err := errs[unit]
+		var stamp time.Time
+		if err == nil {
+			stamp, err = lastOKFrom(unit, user, props[unit])
+		}
+		if err != nil {
+			fmt.Println()
+			bad = append(bad, err.Error())
+			continue
+		}
+		fmt.Println(stamp.Format(time.RFC3339))
 	}
-	fmt.Println(stamp.Format(time.RFC3339))
+	if len(bad) > 0 {
+		return errors.New(strings.Join(bad, "; "))
+	}
 	return nil
+}
+
+// showUnits is systemd's Result and ExecMainExitTimestamp for each unit, from one
+// `systemctl show`, keyed by the name asked for. A unit systemd doesn't know has no props.
+func showUnits(ctx context.Context, units []string, user bool) (map[string]map[string]string, error) {
+	cmdArgs := append([]string{"show", "-p", "Id,Names,Result,ExecMainExitTimestamp", "--timestamp=unix"}, units...)
+	if user {
+		cmdArgs = append([]string{"--user"}, cmdArgs...)
+	}
+	out, err := exec.CommandContext(ctx, "systemctl", cmdArgs...).Output()
+	if err != nil {
+		return nil, fmt.Errorf("systemctl show %s: %w", strings.Join(units, " "), err)
+	}
+	byID := map[string]map[string]string{} // by Id and by every name
+	for _, block := range strings.Split(string(out), "\n\n") {
+		props := map[string]string{}
+		for _, line := range strings.Split(block, "\n") {
+			if k, v, ok := strings.Cut(line, "="); ok {
+				props[k] = strings.TrimSpace(v)
+			}
+		}
+		// A unit asked for by an alias (dbus.service) answers under its own Id.
+		for _, name := range strings.Fields(props["Id"] + " " + props["Names"]) {
+			if _, taken := byID[name]; !taken {
+				byID[name] = props
+			}
+		}
+	}
+	props := map[string]map[string]string{}
+	for _, u := range units {
+		if p, ok := byID[u]; ok {
+			props[u] = p
+		} else if p, ok := byID[u+".service"]; ok {
+			props[u] = p
+		}
+	}
+	return props, nil
+}
+
+// showEach is showUnits, and when one call for several units fails (systemctl refuses the
+// whole call for one invalid name) it asks about each unit alone, so only that unit fails.
+func showEach(ctx context.Context, units []string, user bool) (map[string]map[string]string, map[string]error) {
+	errs := map[string]error{}
+	props, err := showUnits(ctx, units, user)
+	if err == nil {
+		return props, errs
+	}
+	if len(units) == 1 {
+		errs[units[0]] = err
+		return nil, errs
+	}
+	props = map[string]map[string]string{}
+	for _, u := range units {
+		one, err := showUnits(ctx, []string{u}, user)
+		if err != nil {
+			errs[u] = err
+			continue
+		}
+		props[u] = one[u]
+	}
+	return props, errs
 }
 
 // lastOK is when unit last finished cleanly, from systemd or the state file.
 func lastOK(unit string, user bool) (time.Time, error) {
-	cmdArgs := []string{"show", unit, "-p", "Result,ExecMainExitTimestamp", "--timestamp=unix"}
-	if user {
-		cmdArgs = append([]string{"--user"}, cmdArgs...)
-	}
-	out, err := exec.Command("systemctl", cmdArgs...).Output()
+	props, err := showUnits(context.Background(), []string{unit}, user)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("systemctl show %s: %w", unit, err)
+		return time.Time{}, err
 	}
-	props := map[string]string{}
-	for _, line := range strings.Split(string(out), "\n") {
-		if k, v, ok := strings.Cut(line, "="); ok {
-			props[k] = strings.TrimSpace(v)
-		}
-	}
+	return lastOKFrom(unit, user, props[unit])
+}
 
+// lastOKFrom is lastOK given what systemctl said about the unit.
+func lastOKFrom(unit string, user bool, props map[string]string) (time.Time, error) {
 	dir, err := stateDir()
 	if err != nil {
 		return time.Time{}, err

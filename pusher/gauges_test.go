@@ -97,3 +97,19 @@ func TestReadTemp(t *testing.T) {
 		}
 	}
 }
+
+func TestMemInUse(t *testing.T) {
+	// A Linux server's /proc/meminfo, shortened. In use is MemTotal less MemAvailable.
+	got, err := memInUse([]byte("MemTotal:       16384000 kB\nMemFree:         1000000 kB\nMemAvailable:   10240000 kB\nBuffers:           10 kB\n"))
+	if want := "38%\n5.9 of 15.6 GB in use"; err != nil || got != want {
+		t.Errorf("got %q %v, want %q", got, err, want)
+	}
+	for _, bad := range []string{"", "MemTotal: 1000 kB\n", "MemAvailable: 1000 kB\n", "MemTotal: 0 kB\nMemAvailable: 0 kB\n", "MemTotal: x kB\nMemAvailable: 1 kB\n"} {
+		if got, err := memInUse([]byte(bad)); err == nil {
+			t.Errorf("accepted %q as %q", bad, got)
+		}
+	}
+	if err := mem([]string{"x"}); err == nil {
+		t.Error("mem accepted an argument")
+	}
+}

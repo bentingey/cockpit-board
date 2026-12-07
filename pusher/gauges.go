@@ -49,6 +49,58 @@ func cpu(args []string, now time.Time) error {
 	return cpuSince(procStat, filepath.Join(dir, "cpu"), now)
 }
 
+// procMeminfo is where Linux says how much memory there is and how much is free.
+const procMeminfo = "/proc/meminfo"
+
+// mem prints how much memory is in use: the share, then "6.5 of 15.6 GB in use". In use is
+// MemTotal less MemAvailable, so cache the kernel can give back doesn't count. Linux only.
+func mem(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: mem")
+	}
+	data, err := os.ReadFile(procMeminfo)
+	if err != nil {
+		return err
+	}
+	out, err := memInUse(data)
+	if err != nil {
+		return fmt.Errorf("%s: %w", procMeminfo, err)
+	}
+	fmt.Println(out)
+	return nil
+}
+
+// memInUse reads MemTotal and MemAvailable (in kB) from /proc/meminfo's text.
+func memInUse(data []byte) (string, error) {
+	var total, avail float64
+	var haveTotal, haveAvail bool
+	for _, line := range strings.Split(string(data), "\n") {
+		k, rest, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		f := strings.Fields(rest)
+		if len(f) == 0 {
+			continue
+		}
+		switch k {
+		case "MemTotal":
+			total, haveTotal = parseKB(f[0])
+		case "MemAvailable":
+			avail, haveAvail = parseKB(f[0])
+		}
+	}
+	if !haveTotal || total == 0 || !haveAvail {
+		return "", errors.New("no MemTotal and MemAvailable")
+	}
+	return fmt.Sprintf("%.0f%%\n%.1f of %.1f GB in use", (total-avail)*100/total, (total-avail)/1048576, total/1048576), nil
+}
+
+func parseKB(s string) (float64, bool) {
+	v, err := strconv.ParseFloat(s, 64)
+	return v, err == nil
+}
+
 // cpuTimes is the processors' time since boot, in /proc/stat's ticks.
 type cpuTimes struct{ busy, total uint64 }
 
