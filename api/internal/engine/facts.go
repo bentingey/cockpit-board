@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -317,6 +318,10 @@ func show(q *config.Quantity) string {
 func measure(v any, wantDuration, countdown bool, now time.Time) (float64, string, error) {
 	switch x := v.(type) {
 	case float64:
+		// ParseFloat reads "nan" and "inf", and NaN fails every threshold, so it would read GO.
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return 0, "", fmt.Errorf("%v is not a number", x)
+		}
 		if wantDuration {
 			return x, config.FormatDuration(time.Duration(x * float64(time.Second))), nil
 		}
@@ -327,7 +332,7 @@ func measure(v any, wantDuration, countdown bool, now time.Time) (float64, strin
 		s := strings.TrimSpace(x)
 		if !wantDuration {
 			n, err := strconv.ParseFloat(strings.TrimSuffix(s, "%"), 64)
-			if err != nil {
+			if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 				return 0, "", fmt.Errorf("%q is not a number", s)
 			}
 			return n, s, nil

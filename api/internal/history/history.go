@@ -16,6 +16,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -310,7 +311,8 @@ func (h *History) observe(tx *sql.Tx, r *engine.Row, now time.Time, step time.Du
 // aren't samples.
 func number(v string) (float64, bool) {
 	n, err := strconv.ParseFloat(strings.TrimSuffix(v, "%"), 64)
-	return n, err == nil
+	// ParseFloat reads "nan" and "inf": not numbers to chart.
+	return n, err == nil && !math.IsNaN(n) && !math.IsInf(n, 0)
 }
 
 // Annotate fills each row's since (from the change log, so it survives restarts) and
