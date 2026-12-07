@@ -280,17 +280,27 @@ func dockerUnits() []unit {
 	if err != nil {
 		return nil
 	}
+	return dockerStates(string(out))
+}
+
+// dockerStates reads docker inspect's lines (name, status, started, finished, exit code,
+// OOM-killed) as units.
+func dockerStates(out string) []unit {
 	var list []unit
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		f := strings.Split(line, "\t")
 		if len(f) < 6 {
 			continue
 		}
 		u := unit{name: strings.TrimPrefix(f[0], "/")}
 		switch {
-		case f[1] == "running" || f[1] == "restarting":
+		case f[1] == "running":
 			u.state = "up"
 			u.since, _ = time.Parse(time.RFC3339Nano, f[2])
+		case f[1] == "restarting":
+			// A crash loop: down since it last stopped.
+			u.state = "failed"
+			u.since, _ = time.Parse(time.RFC3339Nano, f[3])
 		case f[4] != "0" && f[4] != "137" && f[4] != "143", f[4] == "137" && f[5] == "true":
 			// It died on its own, or the kernel killed it for memory. Otherwise SIGTERM or
 			// SIGKILL means someone stopped it.
@@ -302,6 +312,27 @@ func dockerUnits() []unit {
 		list = append(list, u)
 	}
 	return list
+}
+
+// failedSystemd lists the failed units of the system manager and the user's, less the ignored.
+func failedSystemd(run func(user bool, args ...string) ([]byte, error), ignore []string) ([]string, error) {
+	var names []string
+	for _, user := range []bool{false, true} {
+		out, err := run(user, "--failed", "--no-legend", "--plain", "--type=service,timer,mount,socket")
+		if err != nil && !user {
+			// Without the system manager the count would leave its units out and read GO.
+			return nil, fmt.Errorf("systemctl --failed: %w", err)
+		}
+		if err != nil {
+			continue // only the user manager may be missing
+		}
+		for _, n := range failedUnits(out) {
+			if !ignored(ignore, n) {
+				names = append(names, n)
+			}
+		}
+	}
+	return names, nil
 }
 
 // launchdJobs lists the owner's launchd jobs (launchdLabels): the LaunchDaemons in the system domain,
@@ -464,21 +495,9 @@ func failed(args []string) error {
 			}
 		}
 	} else {
-		ok := false
-		for _, user := range []bool{false, true} {
-			out, err := systemctl(user, "--failed", "--no-legend", "--plain", "--type=service,timer,mount,socket")
-			if err != nil {
-				continue
-			}
-			ok = true
-			for _, n := range failedUnits(out) {
-				if !ignored(ignore, n) {
-					names = append(names, n)
-				}
-			}
-		}
-		if !ok {
-			return fmt.Errorf("systemctl --failed did not run")
+		var err error
+		if names, err = failedSystemd(systemctl, ignore); err != nil {
+			return err
 		}
 	}
 	fmt.Println(len(names))
