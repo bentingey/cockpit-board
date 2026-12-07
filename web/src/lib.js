@@ -14,9 +14,10 @@ export function dur(ms) {
   return `${s}s`;
 }
 
-// How old the cockpit's last cycle was when it answered with this board, both times by its
-// own clock. 0 before the first cycle.
-export const cycleAge = (board) => (board.cycled_at ? Math.max(0, Date.parse(board.generated_at) - Date.parse(board.cycled_at)) : 0);
+// How old the cockpit's last cycle was when it answered, both times by its own clock. `at` is when
+// it answered (the response's Date, which a 304 carries too), the board's generated_at when omitted.
+// 0 before the first cycle.
+export const cycleAge = (board, at = Date.parse(board.generated_at)) => (board.cycled_at ? Math.max(0, at - Date.parse(board.cycled_at)) : 0);
 
 // The page's clocks run in the board's zone (checks.yaml's timezone, which the board sends),
 // the browser's own zone until the first board arrives.

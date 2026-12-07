@@ -9,7 +9,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -266,23 +269,6 @@ func (s *server) maintain(b *engine.Board) {
 	}
 }
 
-// boardJSON is the board as GET /api/board serves it: with "extra" when an extension adds to it
-// (boardExtra).
-func (s *server) boardJSON() any {
-	b := s.board()
-	if len(boardExtra) == 0 {
-		return b
-	}
-	extra := map[string]any{}
-	for _, f := range boardExtra {
-		f(s, extra)
-	}
-	return struct {
-		engine.Board
-		Extra map[string]any `json:"extra,omitempty"`
-	}{b, extra}
-}
-
 // routes is what a reader sees: the board, one row's history, the SERVICES tab, the
 // agent's brief, the page, and the one write: acknowledging a phone alert.
 func (s *server) routes() http.Handler {
@@ -298,7 +284,7 @@ func (s *server) routes() http.Handler {
 		})
 	}
 	mux.HandleFunc("GET /api/board", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, s.boardJSON())
+		s.serveBoard(w, r)
 	})
 	// One row with its checks and history, for the row-detail view.
 	mux.HandleFunc("GET /api/rows/{group}/{name}", func(w http.ResponseWriter, r *http.Request) {
@@ -407,7 +393,7 @@ func (s *server) routes() http.Handler {
 	for _, f := range extraRoutes {
 		f(s, mux)
 	}
-	return mux
+	return compressed(mux)
 }
 
 // credential reads a systemd credential (LoadCredential=), "" when there is none.
@@ -476,7 +462,52 @@ func partIDs(r engine.Row) []string {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	enc.Encode(v)
+	json.NewEncoder(w).Encode(v)
+}
+
+// serveBoard answers GET /api/board. The ETag covers the board without generated_at, which moves on
+// every read, so a poll that finds nothing new gets a 304 with no body. The reader's clock for "how
+// old is the last cycle" is then the answer's Date header, which a 304 carries too.
+func (s *server) serveBoard(w http.ResponseWriter, r *http.Request) {
+	b := s.board()
+	var v any = b
+	if len(boardExtra) > 0 {
+		extra := map[string]any{}
+		for _, f := range boardExtra {
+			f(s, extra)
+		}
+		v = struct {
+			engine.Board
+			Extra map[string]any `json:"extra,omitempty"`
+		}{b, extra}
+	}
+	body, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// generated_at is the board's first field with that name; were the match ever wrong, the tag would
+	// only change on every read, and no 304 would go out.
+	stamp, _ := json.Marshal(b.GeneratedAt)
+	sum := sha256.Sum256(bytes.Replace(body, append([]byte(`"generated_at":`), stamp...), nil, 1))
+	etag := `W/"` + hex.EncodeToString(sum[:12]) + `"`
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("ETag", etag)
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Write(append(body, '\n'))
+}
+
+// etagMatches reports whether an If-None-Match header lists etag (weak comparison) or is "*".
+func etagMatches(header, etag string) bool {
+	for _, t := range strings.Split(header, ",") {
+		t = strings.TrimSpace(t)
+		if t == "*" || strings.TrimPrefix(t, "W/") == strings.TrimPrefix(etag, "W/") {
+			return true
+		}
+	}
+	return false
 }

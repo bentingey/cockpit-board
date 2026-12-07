@@ -21,6 +21,10 @@
 
   let board = $state(null);
   let lastOk = $state(0);
+  // The board's ETag, sent back so an unchanged board comes as a 304, and when the cockpit answered
+  // (its Date header, in ms) for the stall check: a 304 leaves `board.generated_at` as it was.
+  let etag = '';
+  let answeredAt = $state(0);
   // Polls can land out of order: the newest one applied, by the order they were sent.
   let sent = 0;
   let applied = 0;
@@ -38,9 +42,26 @@
   // strict: a pull to refresh, which has to know the read failed (it resolves once the answer is applied).
   async function poll(strict = false) {
     const n = ++sent;
+    const had = board ? etag : '';
     try {
       // A request that hangs is a failure too, so the page can say so.
-      const r = await fetch('/api/board', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+      const r = await fetch('/api/board', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10000),
+        headers: had ? { 'If-None-Match': had } : {},
+      });
+      if (r.status === 304) {
+        if (n < applied) return true;
+        // Not changed since the board held: the answer is only newer. A tag that no longer matches
+        // the board (a read that overtook another) waits for the next poll.
+        if (had !== etag) return true;
+        applied = n;
+        answeredAt = Date.parse(r.headers.get('Date')) || answeredAt + (Date.now() - lastOk);
+        lastOk = Date.now();
+        refused = '';
+        error = '';
+        return true;
+      }
       if (r.status !== 403 && !r.ok) throw new Error(`${r.status}`);
       const body = r.status === 403 ? await r.text() : await r.json();
       if (n < applied) return true;
@@ -51,6 +72,8 @@
       }
       setZone(body.timezone);
       board = body;
+      etag = r.headers.get('ETag') || '';
+      answeredAt = Date.parse(r.headers.get('Date')) || Date.parse(body.generated_at);
       lastOk = Date.now();
       refused = '';
       error = '';
@@ -98,7 +121,7 @@
   let quiet = $derived(now - lastOk > QUIET);
   let updating = $derived(!!board && quiet && resumedAt > 0 && now - resumedAt < GRACE);
   let silent = $derived(!board || (now - lastOk > LOST && !updating));
-  let age = $derived(board ? cycleAge(board) : 0);
+  let age = $derived(board ? cycleAge(board, answeredAt) : 0);
   let stalled = $derived(!silent && age > STALLED * board.interval_seconds * 1000);
   let lost = $derived(silent || stalled);
   let reconnecting = $derived(quiet && !lost && !updating);
