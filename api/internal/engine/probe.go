@@ -110,6 +110,13 @@ type fetched struct {
 	detail  string
 }
 
+// maxBody is how much of a reply a check reads for its field; maxDrain is how much more
+// it reads and discards before hanging up.
+const (
+	maxBody  = 64 << 10
+	maxDrain = 8 << 20
+)
+
 func fetch(ctx context.Context, client *http.Client, target string) fetched {
 	ctx, ph := traced(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
@@ -125,7 +132,11 @@ func fetch(ctx context.Context, client *http.Client, target string) fetched {
 		f.detail += ph.where(f.detail)
 		return f
 	}
-	f.body, _ = io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	f.body, _ = io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	// Read the rest and throw it away, so the server sees its reply taken to the end.
+	// Hanging up mid-reply logs an error on its side (Caddy: "aborting with incomplete
+	// response") every time the check runs. The check's timeout still bounds this.
+	io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrain))
 	resp.Body.Close()
 	f.status = resp.StatusCode
 	return f

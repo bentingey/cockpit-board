@@ -235,3 +235,34 @@ func TestTCPWithTLS(t *testing.T) {
 		t.Errorf("plain port without tls: %+v", r)
 	}
 }
+
+// A reply longer than what the probe parses is still read to its end, so the server
+// sees a finished request rather than a client that hung up mid-reply (Caddy logs that
+// as "aborting with incomplete response", once a minute per row).
+func TestHTTPReadsTheWholeReply(t *testing.T) {
+	wrote := make(chan error, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		chunk := []byte(strings.Repeat("x", 16<<10))
+		for range 32 { // 512 KiB, well past the 64 KiB the probe parses
+			if _, err := w.Write(chunk); err != nil {
+				wrote <- err
+				return
+			}
+			w.(http.Flusher).Flush()
+			time.Sleep(time.Millisecond)
+		}
+		wrote <- nil
+	}))
+	defer srv.Close()
+	if r := pull(t, `[{name: A, group: g, http: "`+srv.URL+`/big"}]`); r.State != GO {
+		t.Fatalf("got %s %q", r.State, r.Detail)
+	}
+	select {
+	case err := <-wrote:
+		if err != nil {
+			t.Errorf("the server's write failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the server never finished writing")
+	}
+}
