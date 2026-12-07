@@ -630,7 +630,7 @@ func span(d time.Duration) string {
 
 const ntfyURL = "https://ntfy.sh/"
 
-// tokenRefused is true while ntfy's last answer to the signed post was 401 or 403: the alerts
+// tokenRefused is true from a signed post ntfy refused (401 or 403) until one is accepted: the alerts
 // still go out, but on the anonymous daily limit. The footer says so ("ON, no token").
 var tokenRefused atomic.Bool
 
@@ -642,10 +642,12 @@ func Ntfy(topic, token string, client *http.Client) Sender {
 	return func(ctx context.Context, m Message) error {
 		status, err := post(ctx, client, ntfyURL+topic, token, m)
 		if err == nil && token != "" {
-			refused := status == http.StatusUnauthorized || status == http.StatusForbidden
-			tokenRefused.Store(refused)
-			if refused {
+			switch status {
+			case http.StatusUnauthorized, http.StatusForbidden:
+				tokenRefused.Store(true)
 				status, err = post(ctx, client, ntfyURL+topic, "", m)
+			case http.StatusOK:
+				tokenRefused.Store(false) // only an accepted signed post clears it; a 429 or 5xx says nothing
 			}
 		}
 		if err != nil {

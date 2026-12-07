@@ -526,11 +526,14 @@ func TestNtfyToken(t *testing.T) {
 // A refused token is logged once and shows in the footer word; a token that works again clears it.
 func TestRefusedTokenShows(t *testing.T) {
 	t.Cleanup(func() { tokenRefused.Store(false) })
-	token := "old"
+	token, fail := "old", 0
 	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 		code := 200
 		if r.Header.Get("Authorization") == "Bearer old" {
 			code = 401
+		}
+		if fail != 0 {
+			code = fail
 		}
 		return &http.Response{StatusCode: code, Body: http.NoBody}, nil
 	})}
@@ -565,6 +568,15 @@ func TestRefusedTokenShows(t *testing.T) {
 	if n != 1 {
 		t.Errorf("refused-token line logged %d times, want once: %q", n, logs)
 	}
+	fail = 503 // a server error is no answer about the token
+	now = now.Add(2 * Remind)
+	a.Observe(board(engine.FAULT, true))
+	a.Wait()
+	a.Annotate(&b)
+	if b.Alerts != "ON, no token" {
+		t.Errorf("footer word %q after a 503", b.Alerts)
+	}
+	fail = 0
 	token = "good"
 	now = now.Add(2 * Remind)
 	a.Observe(board(engine.FAULT, true))
