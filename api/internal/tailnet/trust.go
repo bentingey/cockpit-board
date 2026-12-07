@@ -23,7 +23,7 @@ type Self map[netip.Addr]bool
 // own interfaces when local is true.
 func ParseSelf(list string, local bool) (Self, error) {
 	s := Self{}
-	addrs, err := ParseProxies(list)
+	addrs, err := parseAddrs(list)
 	if err != nil {
 		return nil, err
 	}
@@ -42,6 +42,22 @@ func ParseSelf(list string, local bool) (Self, error) {
 		}
 	}
 	return s, nil
+}
+
+// parseAddrs reads a comma-separated list of addresses; blanks are skipped.
+func parseAddrs(list string) ([]netip.Addr, error) {
+	var out []netip.Addr
+	for _, s := range strings.Split(list, ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		a, err := netip.ParseAddr(s)
+		if err != nil {
+			return nil, fmt.Errorf("address %q: %w", s, err)
+		}
+		out = append(out, a.Unmap())
+	}
+	return out, nil
 }
 
 // Has says whether a is one of this machine's addresses (loopback always is).

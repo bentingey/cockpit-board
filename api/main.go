@@ -50,7 +50,6 @@ func main() {
 	db := flag.String("db", "cockpit.db", "history database")
 	web := flag.String("web", "web/dist", "the built board (web/), served at /; empty for API only")
 	allow := flag.String("allow", "", "device allowlist (allow.conf); empty lets anyone who can connect read the board")
-	proxy := flag.String("proxy", "", "legacy: addresses a reverse proxy connects from (comma-separated); only from these is X-Forwarded-For believed. Refused with -socket")
 	socket := flag.String("socket", "", "strict mode: Caddy's Unix socket (/run/cockpit/cockpit.sock), from systemd's cockpit.socket or bound here; the only place X-Forwarded-For is believed. -addr then serves loopback only, if set, and refuses it")
 	selfAddrs := flag.String("self", "", "with -socket: this machine's tailnet addresses (comma-separated), on top of every address its interfaces hold; a request Caddy forwards from one is a process here, not the owner")
 	hcFile := flag.String("healthchecks", "", "file holding the Healthchecks.io ping URL (default: the systemd credential \"healthchecks\")")
@@ -76,14 +75,6 @@ func main() {
 		log.Fatalf("history: %v", err)
 	}
 	defer hist.Close()
-
-	proxies, err := tailnet.ParseProxies(*proxy)
-	if err != nil {
-		log.Fatalf("-proxy: %v", err)
-	}
-	if *socket != "" && len(proxies) > 0 {
-		log.Fatalf("-proxy believes X-Forwarded-For from loopback TCP; with -socket only Caddy's socket is believed")
-	}
 
 	var send alert.Sender
 	if topic := alert.Topic(*ntfyFile); topic != "" {
@@ -150,7 +141,7 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           tailnet.BehindProxy(proxies, s.handler(tailnet.LocalAPI(*whois), *allow)),
+		Handler:           s.handler(tailnet.LocalAPI(*whois), *allow),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {
