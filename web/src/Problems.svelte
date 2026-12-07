@@ -24,7 +24,8 @@
     }
   }
 
-  // Details: each failing check in plain words and when the problem started. Under it,
+  // Details: each failing check in plain words and when the problem started, in place of the
+  // body, which says the same again. Under it,
   // closed, the agent brief (the technical write-up an agent gets): each check's raw error
   // and value, the logs to look at, recent changes. Copy puts the brief on the clipboard.
   let details = $state({}); // row -> true while open
@@ -106,11 +107,11 @@
     <div class="prob {p.state}" role="status">
       <div class="top">
         <span class="badge {p.state}">{WORD[p.state]}</span>
-        <span class="name">{label(p.name)}</span>
+        <span class="name">{label(p.name)}{p.checks?.length > 1 ? ` · ${p.checks.length} checks` : ''}</span>
         <span class="when num" title={exact(at)}>{ago(now - at, now)}</span>
       </div>
       <div class="head">{p.head}</div>
-      {#if p.body}<div class="body" class:hid={all && long[p.row] && !details[p.row]} use:measure={[p.row, p.body]}>{p.body}</div>{/if}
+      {#if p.body && !details[p.row]}<div class="body" class:hid={all && long[p.row] && !details[p.row]} use:measure={[p.row, p.body]}>{p.body}</div>{/if}
       <div class="foot">
         <button class="btn ghost more" type="button" aria-expanded={!!details[p.row]} onclick={() => toggle(p.row)}>
           Details
@@ -192,6 +193,13 @@
   .side { display: flex; align-items: center; gap: var(--s2); margin-left: auto; }
   pre { margin: var(--s1) 0 0; padding: var(--s3); max-height: 420px; overflow: auto; font: var(--t-micro)/1.55 var(--mono); color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border-radius: var(--r-s); }
   .dis { display: flex; align-items: center; gap: var(--s3); }
+  /* Wide: Details and the buttons sit on the title's row, so a card is two rows. */
+  @media (min-width: 1000px) {
+    .prob { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s1) var(--s4); align-items: center; }
+    .top, .body, .banner, .sum { grid-column: 1 / -1; }
+    .foot { grid-column: 2; grid-row: 2; flex-wrap: nowrap; margin-top: 0; }
+    .foot .more { margin-left: 0; }
+  }
   .dis .what { flex: 1; min-width: 0; color: var(--dim); }
 
   @media (max-width: 640px) {

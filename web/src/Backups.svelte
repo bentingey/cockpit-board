@@ -13,7 +13,7 @@
   ];
   // A cell is late when its copy is (HOLD or FAULT); one that isn't running yet is a dash.
   function cell(c) {
-    if (!c) return { t: '', cls: '' };
+    if (!c) return { t: '—', cls: '' };
     if (lost) return { t: c.value, cls: 'unknown' };
     if (c.maintenance) return { t: MAINT, cls: 'off' };
     if (c.asleep) return { t: 'Asleep', cls: 'off' };
@@ -22,15 +22,17 @@
     return { t: c.value, cls: c.state === 'GO' ? '' : c.state === 'FAULT' ? 'fault' : 'late' };
   }
   const RULE = { HOLD: 'late', FAULT: 'fault', UNKNOWN: 'unknown' };
+  // A column no row has a cell in: a phone leaves it out, a desktop shows its dashes.
+  let blank = $derived(new Set(COLUMNS.map(([key]) => key).filter((key) => !(board?.backups ?? []).some((l) => l.cells[key]))));
 </script>
 
 {#if board && !board.backups?.length}
   <p class="empty">No backups yet.</p>
 {:else if board}
-  <div class="block table" class:lost style="--cols: {COLUMNS.length}">
+  <div class="block table" class:lost style="--cols: {COLUMNS.length}; --shown: {COLUMNS.length - blank.size || 1}">
     <div class="r heads">
       <i></i><span>Data</span><span class="src">From</span>
-      {#each COLUMNS as [key, long, short] (key)}<span class="n"><span class="lg">{long}</span><span class="sh">{short}</span></span>{/each}
+      {#each COLUMNS as [key, long, short] (key)}<span class="n" class:blank={blank.has(key)}><span class="lg">{long}</span><span class="sh">{short}</span></span>{/each}
     </div>
     {#each board.backups as line (line.name)}
       {@const rule = lost ? 'lost' : (RULE[line.state] ?? '')}
@@ -41,7 +43,7 @@
         <span class="src">{line.from}</span>
         {#each COLUMNS as [key] (key)}
           {@const c = cell(line.cells[key])}
-          <svelte:element this={line.cells[key] ? 'a' : 'span'} class="c num {c.cls}" href={line.cells[key] ? href(line.cells[key].check.split('/').slice(0, 2).join('/')) : undefined}>{c.t}</svelte:element>
+          <svelte:element this={line.cells[key] ? 'a' : 'span'} class="c num {c.cls}" class:blank={blank.has(key)} href={line.cells[key] ? href(line.cells[key].check.split('/').slice(0, 2).join('/')) : undefined}>{c.t}</svelte:element>
         {/each}
       </div>
     {/each}
@@ -51,7 +53,7 @@
 
 <style>
   .table { max-width: 900px; width: 100%; }
-  .r { display: grid; grid-template-columns: 3px minmax(0, 160px) minmax(0, 110px) repeat(var(--cols), minmax(72px, 1fr)); column-gap: var(--s2); align-items: center; min-height: 28px; padding: 0 var(--s2); }
+  .r { display: grid; grid-template-columns: 3px minmax(0, 160px) minmax(0, 110px) repeat(var(--cols), minmax(72px, 1fr)); column-gap: var(--s2); align-items: center; min-height: 28px; padding: 0 var(--s4) 0 var(--s2); }
   .heads { font-size: var(--t-micro); color: var(--dim); }
   .n { text-align: right; }
   .rule { align-self: stretch; margin: 3px 0; }
@@ -73,8 +75,8 @@
   .r.lost .rule { background: var(--line-strong); }
   .sh { display: none; }
   @media (max-width: 640px) {
-    .r { grid-template-columns: 3px minmax(0, 1fr) repeat(var(--cols), minmax(44px, 52px)); column-gap: var(--s1); padding: 0 var(--s1); }
-    .src, .lg { display: none; }
+    .r { grid-template-columns: 3px minmax(0, 1fr) repeat(var(--shown), minmax(44px, 52px)); column-gap: var(--s1); padding: 0 var(--s3) 0 var(--s1); }
+    .src, .lg, .blank { display: none; }
     .sh { display: inline; }
     .c { font-size: var(--t-micro); }
   }

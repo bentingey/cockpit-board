@@ -159,7 +159,7 @@
     {#if page.name === 'backups'}
       <Backups {board} {lost} {ranAt} {now} />
     {:else if page.name === 'services'}
-      <Services {now} {board} />
+      <Services {now} {board} {phone} />
     {:else if page.name === 'ack'}
       {#if acking.length}
         <Problems problems={acking} groups={board?.groups} extra={board?.extra} {now} refresh={poll} />

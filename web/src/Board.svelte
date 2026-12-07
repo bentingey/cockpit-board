@@ -164,7 +164,7 @@
     <span class="mccounts num">
       {#each servers as r, i (r.id)}
         {#if i}<span class="dot">·</span>{/if}
-        <a href={href(r.id)} title={`${label(r.name)}: ${players(r).count} on`} aria-label={`${label(r.name)}, ${players(r).count} on`}>{players(r).count}</a>
+        <a href={href(r.id)} title={`${label(r.name)}: ${players(r).count} on`}><span class="mcname">{label(r.name)}</span> {players(r).count}</a>
       {/each}
     </span>
   </section>
@@ -312,6 +312,7 @@
   .mcline { flex-direction: row; align-items: center; gap: var(--s3); min-height: 30px; margin: 0; border-bottom: 1px solid var(--line); }
   .mccounts { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: var(--t-dense); color: var(--dim); }
   .mccounts a { position: relative; color: inherit; text-decoration: none; }
+  .mcname { font-family: var(--sans); }
   @media (hover: hover) { .mccounts a:hover { color: var(--text); } }
   @media (pointer: coarse) { .mcline { min-height: var(--tap); } .mccounts a::after { content: ''; position: absolute; inset: -14px -8px; } }
 

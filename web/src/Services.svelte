@@ -2,7 +2,12 @@
   import { ago, dur, href, label, why } from './lib.js';
   import Footer from './Footer.svelte';
 
-  let { now, board } = $props();
+  let { now, board, phone = false } = $props();
+
+  // Each host's heading folds its list, like the board's MACHINES heading. A phone starts with
+  // every host closed; a closed host still shows the services that are not well.
+  let opened = $state({}); // host -> true or false once its heading is pressed
+  const isOpen = (m) => opened[m.name] ?? !phone;
 
   let data = $state(null);
   let error = $state('');
@@ -116,16 +121,20 @@
   {#each columns as col, ci (ci)}
     <div class="col">
       {#each col as m (m.name)}
+        {@const units = isOpen(m) ? m.units : m.units.filter((u) => cls(m, u) === 'late' || cls(m, u) === 'norow')}
         <section>
           <header>
-            <h2 class="label">{m.name}</h2>
+            <h2 class="label"><button class="gtoggle" type="button" aria-expanded={isOpen(m)} onclick={() => (opened[m.name] = !isOpen(m))}>
+              {m.name}
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={isOpen(m) ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} /></svg>
+            </button></h2>
             <span class="count num">{m.stale && !m.asleep ? 'Not reporting · ' : ''}{m.units.length}</span>
           </header>
-          <div class="block">
-            {#each m.units as u (u.name)}
+          {#if units.length}<div class="block">
+            {#each units as u (u.name)}
               {@render svc(m, u, u.row ? label(u.row) : u.state === 'off' || u.state === 'idle' ? '' : 'No row')}
             {/each}
-          </div>
+          </div>{/if}
         </section>
       {/each}
     </div>
@@ -139,6 +148,10 @@
   @media (max-width: 1100px) { .cols { grid-template-columns: minmax(0, 1fr); } }
   section { display: flex; flex-direction: column; gap: var(--s1); margin-bottom: var(--s4); }
   header { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
+  /* As the board's .gtoggle. */
+  .gtoggle { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+  @media (hover: hover) { .gtoggle:hover { color: var(--text); } }
+  @media (pointer: coarse) { .gtoggle::after { content: ''; position: absolute; inset: -13px -8px; } }
   .count { font-size: var(--t-micro); color: var(--dim); }
   .svc { display: grid; grid-template-columns: 3px minmax(0, 1fr) 110px 84px; column-gap: var(--s2); align-items: center; min-height: 24px; padding: 0 var(--s2); }
   @media (hover: hover) { a.svc:hover { background: var(--raised); } }
