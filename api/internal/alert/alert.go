@@ -204,11 +204,13 @@ func Quiet(t time.Time) bool {
 func (a *Alerter) Observe(b engine.Board) {
 	now := a.now()
 	state := map[string]engine.State{}
+	off := map[string]bool{} // off or asleep: no outage, and no recovery either
 	for _, g := range b.Groups {
 		for _, r := range g.Rows {
 			state[r.ID] = r.State
 			if r.Off {
 				state[r.ID] = engine.GO // off or asleep is no outage
+				off[r.ID] = true
 			}
 		}
 	}
@@ -312,7 +314,7 @@ func (a *Alerter) Observe(b engine.Board) {
 			a.incidents[id].sending = true
 		}
 	}
-	out = append(out, a.recoveries(open, state, now)...)
+	out = append(out, a.recoveries(open, off, state, now)...)
 	a.mu.Unlock()
 	for _, j := range out {
 		a.sends.Add(1)
@@ -339,9 +341,9 @@ func remindDue(urgent bool, last, now time.Time) bool {
 
 // recoveries ends the incidents that never alerted, and those whose row left the board
 // (logged, no message), and returns the messages for the others that are GO again: one per
-// row, or one per summary once all its rows are. HOLD and UNKNOWN are not a recovery.
+// row, or one per summary once all its rows are. HOLD, UNKNOWN and off or asleep are not a recovery.
 // Callers hold a.mu.
-func (a *Alerter) recoveries(open map[string]bool, state map[string]engine.State, now time.Time) []job {
+func (a *Alerter) recoveries(open, off map[string]bool, state map[string]engine.State, now time.Time) []job {
 	groups := map[int64][]string{} // summary -> its rows; an alert of its own is alone under its row
 	var alone []string
 	for _, id := range slices.Sorted(maps.Keys(a.incidents)) {
@@ -355,6 +357,14 @@ func (a *Alerter) recoveries(open map[string]bool, state map[string]engine.State
 		case open[id] || known && s != engine.GO:
 			// FAULT, HOLD or UNKNOWN, also under a machine's panel: not recovered, and not announced
 			// until the row is GO (an alerted fault that eases to HOLD stays quiet and open).
+			in.recovered = false
+		case off[id]:
+			// Its machine is off or asleep: that's not Back. One that never alerted ends quietly;
+			// an alerted one stays open, silent, until its row is GO again.
+			if in.pushed.IsZero() {
+				a.end(id)
+				continue
+			}
 			in.recovered = false
 		case !known:
 			// The row is gone from the board (renamed or deleted in checks.yaml): nothing to recover.
