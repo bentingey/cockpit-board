@@ -336,6 +336,13 @@ func summary(all, sec int) string {
 // without a token, and a release a few hours late costs nothing.
 const releaseMaxAge = 6 * time.Hour
 
+// releaseStaleMax is how long an old answer stands while GitHub doesn't answer: after
+// that the check fails rather than read up to date on a list nobody refreshed.
+const releaseStaleMax = 3 * 24 * time.Hour
+
+// fetchRelease asks GitHub; a variable so the tests can stand in for it.
+var fetchRelease = fetchReleases
+
 type ghRelease struct {
 	Tag        string    `json:"tag_name"`
 	Draft      bool      `json:"draft"`
@@ -394,11 +401,13 @@ func cachedReleases(repo string, now time.Time) ([]ghRelease, error) {
 	path := filepath.Join(dir, "releases."+strings.ReplaceAll(repo, "/", "_")+".json")
 	fi, statErr := os.Stat(path)
 	if statErr != nil || now.Sub(fi.ModTime()) > releaseMaxAge {
-		if data, err := fetchReleases(repo); err == nil {
-			os.WriteFile(path, data, 0o644)
-		} else if statErr != nil {
+		if data, err := fetchRelease(repo); err == nil {
+			if err := writeFile(path, data); err != nil {
+				return nil, err
+			}
+		} else if statErr != nil || now.Sub(fi.ModTime()) > releaseStaleMax {
 			return nil, err
-		} // else: GitHub didn't answer; the old answer stands until it does
+		} // else: GitHub didn't answer; the old answer stands for up to releaseStaleMax
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
