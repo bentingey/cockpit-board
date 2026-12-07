@@ -30,6 +30,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"cockpit/api/internal/engine"
@@ -121,6 +122,8 @@ type Alerter struct {
 	incidents map[string]*incident
 	dismissed map[string]string // row -> the Print of the problem the owner dismissed
 	sends     sync.WaitGroup
+	// warnedToken: the refused-token line is logged once per start.
+	warnedToken bool
 }
 
 // New loads the incidents a restart left open, so they neither alert again nor lose
@@ -131,16 +134,6 @@ func New(db *sql.DB, send Sender, base string, now func() time.Time, logf func(s
 	}
 	a := &Alerter{db: db, send: send, base: strings.TrimRight(base, "/"), now: now, logf: logf,
 		incidents: map[string]*incident{}, dismissed: map[string]string{}}
-	// A database from before summaries has no batch column.
-	var has int
-	if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('incidents') WHERE name = 'batch'`).Scan(&has); err != nil {
-		return nil, fmt.Errorf("alert: %w", err)
-	}
-	if has == 0 {
-		if _, err := db.Exec(`ALTER TABLE incidents ADD COLUMN batch INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return nil, fmt.Errorf("alert: %w", err)
-		}
-	}
 	drows, err := db.Query(`SELECT row_id, print FROM dismissed`)
 	if err != nil {
 		return nil, err
@@ -217,6 +210,13 @@ func (a *Alerter) Observe(b engine.Board) {
 			if r.Off {
 				state[r.ID] = engine.GO // off or asleep is no outage
 			}
+		}
+	}
+
+	// The config and heartbeat panels have no row in the groups; each is back when its panel is gone.
+	for _, id := range []string{engine.ConfigRow, engine.SwitchRow} {
+		if _, ok := state[id]; !ok {
+			state[id] = engine.GO
 		}
 	}
 
@@ -337,8 +337,9 @@ func remindDue(urgent bool, last, now time.Time) bool {
 	return last.Before(morning)
 }
 
-// recoveries ends the incidents that never alerted, and returns the messages for the
-// others that are fine again: one per row, or one per summary once all its rows are.
+// recoveries ends the incidents that never alerted, and those whose row left the board
+// (logged, no message), and returns the messages for the others that are GO again: one per
+// row, or one per summary once all its rows are. HOLD and UNKNOWN are not a recovery.
 // Callers hold a.mu.
 func (a *Alerter) recoveries(open map[string]bool, state map[string]engine.State, now time.Time) []job {
 	groups := map[int64][]string{} // summary -> its rows; an alert of its own is alone under its row
@@ -346,10 +347,21 @@ func (a *Alerter) recoveries(open map[string]bool, state map[string]engine.State
 	for _, id := range slices.Sorted(maps.Keys(a.incidents)) {
 		in := a.incidents[id]
 		s, known := state[id]
-		// A row that went UNKNOWN or still FAULTs under a machine's panel hasn't recovered.
-		if open[id] || known && (s == engine.FAULT || s == engine.UNKNOWN) {
+		switch {
+		case !open[id] && known && s == engine.HOLD && in.pushed.IsZero():
+			// Eased to HOLD before it ever alerted: the wait starts over, as for a blip.
+			a.end(id)
+			continue
+		case open[id] || known && s != engine.GO:
+			// FAULT, HOLD or UNKNOWN, also under a machine's panel: not recovered, and not announced
+			// until the row is GO (an alerted fault that eases to HOLD stays quiet and open).
 			in.recovered = false
-		} else {
+		case !known:
+			// The row is gone from the board (renamed or deleted in checks.yaml): nothing to recover.
+			a.logf("alert: %s is no longer on the board; its incident ended without a message", id)
+			a.end(id)
+			continue
+		default:
 			if in.pushed.IsZero() || a.send == nil {
 				a.end(id)
 				continue
@@ -467,6 +479,10 @@ func (a *Alerter) deliver(j job) {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if tokenRefused.Load() && !a.warnedToken {
+		a.warnedToken = true
+		a.logf("alert: ntfy refused the access token; posting without it (the anonymous daily limit applies)")
+	}
 	for _, id := range j.rows {
 		if in := a.incidents[id]; in != nil {
 			in.sending = false
@@ -586,6 +602,9 @@ func (a *Alerter) Annotate(b *engine.Board) {
 	b.Alerts = "OFF"
 	if a.send != nil {
 		b.Alerts = "ON"
+		if tokenRefused.Load() {
+			b.Alerts = "ON, no token"
+		}
 	}
 }
 
@@ -611,6 +630,10 @@ func span(d time.Duration) string {
 
 const ntfyURL = "https://ntfy.sh/"
 
+// tokenRefused is true while ntfy's last answer to the signed post was 401 or 403: the alerts
+// still go out, but on the anonymous daily limit. The footer says so ("ON, no token").
+var tokenRefused atomic.Bool
+
 // Ntfy sends to an ntfy.sh topic, signed with the account's access token when there is
 // one (its own daily limit, and days of history). A refused token must not silence the
 // alerts, so the message then goes without it. Topic and token are secrets: neither
@@ -618,8 +641,12 @@ const ntfyURL = "https://ntfy.sh/"
 func Ntfy(topic, token string, client *http.Client) Sender {
 	return func(ctx context.Context, m Message) error {
 		status, err := post(ctx, client, ntfyURL+topic, token, m)
-		if err == nil && token != "" && (status == http.StatusUnauthorized || status == http.StatusForbidden) {
-			status, err = post(ctx, client, ntfyURL+topic, "", m)
+		if err == nil && token != "" {
+			refused := status == http.StatusUnauthorized || status == http.StatusForbidden
+			tokenRefused.Store(refused)
+			if refused {
+				status, err = post(ctx, client, ntfyURL+topic, "", m)
+			}
 		}
 		if err != nil {
 			return err

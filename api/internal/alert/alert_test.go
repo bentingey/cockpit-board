@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
@@ -497,25 +498,6 @@ func TestSummaryRefailAndDismiss(t *testing.T) {
 	}
 }
 
-// A database from before summaries gains the batch column and keeps its incidents.
-func TestOldDatabase(t *testing.T) {
-	db := open(t)
-	if _, err := db.Exec(`CREATE TABLE incidents (row_id TEXT PRIMARY KEY, name TEXT NOT NULL, since INTEGER NOT NULL,
-		pushed INTEGER NOT NULL DEFAULT 0, acked INTEGER NOT NULL DEFAULT 0);
-		INSERT INTO incidents VALUES ('apps/APP', 'APP', ?, ?, 0)`, noon.Unix(), noon.Unix()); err != nil {
-		t.Fatal(err)
-	}
-	ph := &phone{}
-	a, err := New(db, ph.send, "", func() time.Time { return noon.Add(time.Hour) }, t.Logf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run(a, board(engine.GO, false))
-	if got := ph.titles(); got != "Cockpit: APP: Back after 60 minutes." {
-		t.Errorf("recovery: %q", got)
-	}
-}
-
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
@@ -538,6 +520,58 @@ func TestNtfyToken(t *testing.T) {
 	}
 	if got := strings.Join(auth, ","); got != "Bearer good,Bearer old,," {
 		t.Errorf("authorization headers: %q", got)
+	}
+}
+
+// A refused token is logged once and shows in the footer word; a token that works again clears it.
+func TestRefusedTokenShows(t *testing.T) {
+	t.Cleanup(func() { tokenRefused.Store(false) })
+	token := "old"
+	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		code := 200
+		if r.Header.Get("Authorization") == "Bearer old" {
+			code = 401
+		}
+		return &http.Response{StatusCode: code, Body: http.NoBody}, nil
+	})}
+	var logs []string
+	logf := func(f string, v ...any) { logs = append(logs, fmt.Sprintf(f, v...)) }
+	now := noon
+	a, err := New(open(t), func(ctx context.Context, m Message) error {
+		return Ntfy("topic", token, client)(ctx, m)
+	}, "", func() time.Time { return now }, logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the first alert
+		a.Observe(board(engine.FAULT, true))
+		a.Wait()
+		now = now.Add(Wait)
+	}
+	now = now.Add(2 * Remind)
+	a.Observe(board(engine.FAULT, true))
+	a.Wait()
+	var b engine.Board = board(engine.FAULT, true)
+	a.Annotate(&b)
+	if b.Alerts != "ON, no token" {
+		t.Errorf("footer word %q", b.Alerts)
+	}
+	n := 0
+	for _, l := range logs {
+		if strings.Contains(l, "refused the access token") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("refused-token line logged %d times, want once: %q", n, logs)
+	}
+	token = "good"
+	now = now.Add(2 * Remind)
+	a.Observe(board(engine.FAULT, true))
+	a.Wait()
+	a.Annotate(&b)
+	if b.Alerts != "ON" {
+		t.Errorf("footer word %q after the token worked", b.Alerts)
 	}
 }
 
@@ -608,5 +642,107 @@ func TestDismissalDoesNotSilenceAnotherPanel(t *testing.T) {
 	}
 	if len(ph.sent) != 1 {
 		t.Errorf("%d messages, want 1: %s", len(ph.sent), ph.titles())
+	}
+}
+
+// An alerted fault that eases to HOLD says nothing and stays open; the message comes once the row is GO.
+func TestHoldIsNotARecovery(t *testing.T) {
+	now := noon
+	ph := &phone{}
+	a, err := New(open(t), ph.send, "", func() time.Time { return now }, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(d time.Duration, b engine.Board) {
+		t.Helper()
+		now = now.Add(d)
+		a.Observe(b)
+		a.Wait()
+	}
+	step(0, board(engine.FAULT, false))
+	step(Wait, board(engine.FAULT, false))
+	step(time.Minute, board(engine.HOLD, false))
+	step(10*time.Minute, board(engine.HOLD, false))
+	if got := ph.titles(); got != "Cockpit: APP: Problem since 12:00 PM." {
+		t.Fatalf("HOLD spoke: %q", got)
+	}
+	if a.incidents["apps/APP"] == nil {
+		t.Fatal("the incident closed on HOLD")
+	}
+	step(time.Minute, board(engine.GO, false))
+	if got := ph.titles(); !strings.HasSuffix(got, " | Cockpit: APP: Back after 17 minutes.") || strings.Count(got, "|") != 1 {
+		t.Errorf("recovery: %q", got)
+	}
+}
+
+// A fault that eases to HOLD before it alerted ends quietly: the 5 minutes start over.
+func TestHoldBeforeAlertStartsOver(t *testing.T) {
+	now := noon
+	ph := &phone{}
+	a, err := New(open(t), ph.send, "", func() time.Time { return now }, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []engine.Board{board(engine.FAULT, false), board(engine.HOLD, false), board(engine.FAULT, false)} {
+		a.Observe(b)
+		a.Wait()
+		now = now.Add(3 * time.Minute)
+	}
+	if got := ph.titles(); got != "" {
+		t.Errorf("alerted on 6 minutes of FAULT with a HOLD between: %q", got)
+	}
+}
+
+// A row removed from checks.yaml ends its incident without a message, and the log says so.
+func TestRemovedRowSendsNothing(t *testing.T) {
+	now := noon
+	ph := &phone{}
+	var logs []string
+	logf := func(f string, v ...any) { logs = append(logs, fmt.Sprintf(f, v...)) }
+	a, err := New(open(t), ph.send, "", func() time.Time { return now }, logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Observe(board(engine.FAULT, false))
+	now = now.Add(Wait)
+	a.Observe(board(engine.FAULT, false))
+	a.Wait()
+	now = now.Add(time.Minute)
+	gone := engine.Board{Groups: []engine.Group{{Name: "apps", Rows: []engine.Row{{ID: "apps/OTHER", Name: "OTHER", State: engine.GO}}}}}
+	a.Observe(gone)
+	a.Wait()
+	a.Observe(gone)
+	a.Wait()
+	if got := ph.titles(); got != "Cockpit: APP: Problem since 12:00 PM." {
+		t.Errorf("messages: %q", got)
+	}
+	if a.incidents["apps/APP"] != nil {
+		t.Error("the incident is still open")
+	}
+	if !strings.Contains(strings.Join(logs, "\n"), "apps/APP is no longer on the board") {
+		t.Errorf("no log line: %q", logs)
+	}
+}
+
+// The cockpit's own panels (config, heartbeat) stand on no row of the board: when one clears it is Back, not removed.
+func TestOwnPanelRecovers(t *testing.T) {
+	for _, row := range []string{engine.ConfigRow, engine.SwitchRow} {
+		now := noon
+		ph := &phone{}
+		a, err := New(open(t), ph.send, "", func() time.Time { return now }, t.Logf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		panel := engine.Board{Problems: []engine.Problem{{Row: row, Name: "OWN", State: engine.FAULT}}}
+		a.Observe(panel)
+		now = now.Add(Wait)
+		a.Observe(panel)
+		a.Wait()
+		now = now.Add(time.Minute)
+		a.Observe(engine.Board{})
+		a.Wait()
+		if got := ph.titles(); got != "Cockpit: OWN: Problem since 12:00 PM. | Cockpit: OWN: Back after 6 minutes." {
+			t.Errorf("%s: %q", row, got)
+		}
 	}
 }

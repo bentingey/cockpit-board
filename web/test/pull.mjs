@@ -60,6 +60,14 @@ const dir = mkdtempSync(join(tmpdir(), "cockpit-pull-"));
 const proc = spawn(chrome, ["--headless=new", "--disable-gpu", "--no-sandbox", "--remote-debugging-port=0",
 	`--user-data-dir=${dir}`, "--window-size=390,844", "about:blank"], { stdio: "ignore" });
 
+// However this ends (a throw, a signal, a stuck Chrome), Chrome dies and its profile folder goes.
+const cleanup = () => {
+	try { proc.kill("SIGKILL"); } catch {}
+	try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch {}
+};
+process.on("exit", cleanup);
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => process.exit(130));
+
 const finish = async (code) => {
 	if (proc.exitCode === null) { const gone = new Promise((r) => proc.once("exit", r)); proc.kill(); await Promise.race([gone, sleep(5000)]); }
 	try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch {}

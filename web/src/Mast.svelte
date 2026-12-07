@@ -37,7 +37,7 @@
   nav a { display: flex; align-items: center; justify-content: center; min-width: var(--tap); padding: 0 var(--s3); border-bottom: 2px solid transparent; font-weight: 500; color: var(--dim); }
   nav a:focus-visible { outline-offset: -2px; }
   nav a.on { color: var(--text); border-bottom-color: var(--accent); }
-  nav b { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--amber-tint); color: var(--amber); font-size: var(--t-micro); font-weight: 700; }
+  nav b { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--amber-tint); color: var(--amber); font-size: var(--t-micro); font-weight: 600; }
   .grow { flex: 1; }
   .clock { font-size: var(--t-micro); color: var(--dim); }
   /* On a phone the three sections are a bar along the bottom, in reach of a thumb. */
