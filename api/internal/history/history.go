@@ -233,9 +233,10 @@ func (h *History) Observe(b engine.Board) error {
 	hour := now.Truncate(time.Hour).Unix()
 
 	var failed error
+	changed := map[string]seen{} // into h.last only once the write commits, so a failed one loses no change
 	each(&b, func(r *engine.Row) {
 		if failed == nil {
-			failed = h.observe(tx, r, now, step, hour, count, sample)
+			failed = h.observe(tx, r, now, step, hour, count, sample, changed)
 		}
 	})
 	if failed != nil {
@@ -256,6 +257,9 @@ func (h *History) Observe(b engine.Board) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	for id, sn := range changed {
+		h.last[id] = sn
+	}
 	h.lastTick = now
 	if sample {
 		h.lastSample = now
@@ -267,7 +271,7 @@ func (h *History) Observe(b engine.Board) error {
 }
 
 // observe records one row or check. Callers hold h.mu.
-func (h *History) observe(tx *sql.Tx, r *engine.Row, now time.Time, step time.Duration, hour int64, count, sample bool) error {
+func (h *History) observe(tx *sql.Tx, r *engine.Row, now time.Time, step time.Duration, hour int64, count, sample bool, changed map[string]seen) error {
 	state := engine.Label(*r)
 	if prev, ok := h.last[r.ID]; !ok || prev.state != state {
 		from := "-"
@@ -278,7 +282,7 @@ func (h *History) observe(tx *sql.Tx, r *engine.Row, now time.Time, step time.Du
 			r.ID, now.Unix(), from, state, r.Detail); err != nil {
 			return err
 		}
-		h.last[r.ID] = seen{state: state, since: now}
+		changed[r.ID] = seen{state: state, since: now}
 	}
 	if count {
 		col := "unknown"
