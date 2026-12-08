@@ -193,7 +193,7 @@ func evalFact(c config.Check, store *FactStore, now time.Time, asleep bool) Resu
 		// The number the row prints, when it isn't the one judged. Both arrive in the
 		// same push, so the judged fact's freshness covers this one.
 		if d, ok := store.Get(c.From, c.Display); ok && c.Display != "" {
-			r.Value = fmt.Sprint(d.Value)
+			r.Value = valueText(d.Value)
 		}
 	}
 	return r
@@ -220,14 +220,14 @@ func judgeValue(c config.Check, value any, now time.Time) Result {
 	// A fact program that failed, run through cockpit-push strict, pushes "exit N": a
 	// problem whatever the check counts, never a value to judge.
 	if c.Kind == config.Fact {
-		if s := fmt.Sprint(value); FailedExit(s) {
+		if s := valueText(value); FailedExit(s) {
 			r.State, r.Value, r.Detail = FAULT, s, "its program failed ("+s+")"
 			return r
 		}
 	}
 	// A fact with null_ok can say there is nothing to count down to, or why it can't say.
 	if c.NullOK && c.Kind == config.Fact {
-		s := fmt.Sprint(value)
+		s := valueText(value)
 		if s == "none" {
 			r.State, r.Value = GO, s
 			return r
@@ -238,7 +238,7 @@ func judgeValue(c config.Check, value any, now time.Time) Result {
 		}
 	}
 	if c.HasExpect {
-		got := fmt.Sprint(value)
+		got := valueText(value)
 		r.Value = got
 		if got == c.Expect {
 			r.State = GO
@@ -257,7 +257,7 @@ func judgeValue(c config.Check, value any, now time.Time) Result {
 		}
 	}
 	if q == nil { // no thresholds: presence and freshness are the check
-		r.State, r.Value = GO, fmt.Sprint(value)
+		r.State, r.Value = GO, valueText(value)
 		return r
 	}
 
@@ -361,3 +361,12 @@ var failedExitRE = regexp.MustCompile(`^exit -?[0-9]+$`)
 // FailedExit says whether a pushed value is cockpit-push strict's mark of a failed fact
 // program: "exit N".
 func FailedExit(v string) bool { return failedExitRE.MatchString(v) }
+
+// valueText is a fact's or a field's value as the board prints it and expect: compares it. A
+// float64 (a JSON number) prints in full, not in fmt's exponent form: 1000000, not 1e+06.
+func valueText(v any) string {
+	if f, ok := v.(float64); ok {
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	}
+	return fmt.Sprint(v)
+}

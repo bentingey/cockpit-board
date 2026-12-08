@@ -56,6 +56,7 @@ func TestFactEvaluation(t *testing.T) {
 	unit := `[{name: T, group: g, from: m, fact: k, expect: active}]`
 	flag := `[{name: T, group: g, from: m, fact: k, expect: true}]`
 	bare := `[{name: T, group: g, from: m, fact: k}]`
+	million := `[{name: T, group: g, from: m, fact: k, expect: 1000000}]`
 
 	for _, tc := range []struct {
 		name  string
@@ -84,6 +85,11 @@ func TestFactEvaluation(t *testing.T) {
 		{"garbage number", disk, "lots", UNKNOWN, ""},
 		{"garbage duration", backup, "yesterday", UNKNOWN, ""},
 		{"wrong type", disk, []any{1}, UNKNOWN, ""},
+		// A JSON number prints in full, not as 1e+06 (code review 2026-12-07, finding 13).
+		{"a million matches expect", million, float64(1000000), GO, "1000000"},
+		{"a million, no thresholds", bare, float64(1000000), GO, "1000000"},
+		{"a fraction, no thresholds", bare, 2.5, GO, "2.5"},
+		{"a large number", bare, 1.5e21, GO, "1500000000000000000000"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := factCheck(t, tc.yaml)
@@ -131,6 +137,10 @@ func TestFactDisplayAndList(t *testing.T) {
 	}
 	if r := evalFact(c, s, now.Add(time.Hour), false); r.State != UNKNOWN || len(r.List) != 0 {
 		t.Errorf("a stale fact should not repeat its list: %+v", r)
+	}
+	s.Replace("m", map[string]any{"ready": "0", "waiting": float64(2000000)}, nil, list, now, time.Minute)
+	if r := evalFact(c, s, now, false); r.Value != "2000000" {
+		t.Errorf("a display number of two million: got %q", r.Value)
 	}
 }
 

@@ -630,16 +630,19 @@ func lastOKFrom(unit string, user bool, props map[string]string) (time.Time, err
 	if exited.IsZero() {
 		exited, _ = journalFinished(unit, user)
 	}
-	if !exited.IsZero() {
-		stamp := exited.UTC().Format(time.RFC3339)
-		if old, err := os.ReadFile(state); err != nil || strings.TrimSpace(string(old)) < stamp {
-			if err := os.WriteFile(state, []byte(stamp+"\n"), 0o644); err != nil {
-				return time.Time{}, err
-			}
-		}
+	// A saved stamp later than now (written while the clock was ahead) is dropped, or the job
+	// would read as recently OK until real time caught up with it.
+	saved, savedErr := readStamp(state)
+	if savedErr == nil && saved.After(time.Now()) {
+		saved, savedErr = time.Time{}, errors.New("a saved stamp later than now")
 	}
-	saved, err := os.ReadFile(state)
-	if err != nil {
+	if !exited.IsZero() && (savedErr != nil || exited.After(saved)) {
+		if err := writeFile(state, []byte(exited.UTC().Format(time.RFC3339)+"\n")); err != nil {
+			return time.Time{}, err
+		}
+		return exited.UTC().Truncate(time.Second), nil
+	}
+	if savedErr != nil {
 		// systemd forgets a job's last run at boot. Before the state file exists, the
 		// journal's last "Finished" line for the unit says when it last ran cleanly.
 		t, jerr := journalFinished(unit, user)
@@ -647,12 +650,21 @@ func lastOKFrom(unit string, user bool, props map[string]string) (time.Time, err
 			return time.Time{}, fmt.Errorf("%s has no clean finish on record", unit)
 		}
 		stamp := t.UTC().Format(time.RFC3339)
-		if err := os.WriteFile(state, []byte(stamp+"\n"), 0o644); err != nil {
+		if err := writeFile(state, []byte(stamp+"\n")); err != nil {
 			return time.Time{}, err
 		}
 		return t, nil
 	}
-	return time.Parse(time.RFC3339, strings.TrimSpace(string(saved)))
+	return saved, nil
+}
+
+// readStamp reads an RFC 3339 time from a state file.
+func readStamp(path string) (time.Time, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339, strings.TrimSpace(string(data)))
 }
 
 // journalFinished is when the journal last logged systemd's "Finished <unit>" line,

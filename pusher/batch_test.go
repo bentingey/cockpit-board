@@ -176,3 +176,46 @@ printf 'Id=real.service\nNames=real.service alias.service\nResult=success\nExecM
 		t.Errorf("got %q %v, want %q", got, err, stamp(5))
 	}
 }
+
+// The state file keeps the later of its stamp and systemd's, written whole (temp file and
+// rename), and a stamp later than now is dropped (code review 2026-12-07, finding 12).
+func TestLastOKFromStateFile(t *testing.T) {
+	fakeSystemd(t) // its journalctl has nothing
+	future := time.Now().Add(48 * time.Hour).UTC().Format(time.RFC3339)
+	exited := map[string]string{"Result": "success", "ExecMainExitTimestamp": "@1700000005"}
+	for _, c := range []struct {
+		why, saved string
+		props      map[string]string
+		want       string // "" means an error
+	}{
+		{"no state file, systemd's time", "", exited, stamp(5)},
+		{"an older stamp is replaced", stamp(1), exited, stamp(5)},
+		{"a newer stamp is kept", stamp(9), exited, stamp(9)},
+		{"a future stamp is replaced", future, exited, stamp(5)},
+		{"a future stamp with nothing else is no record", future, nil, ""},
+		{"a saved stamp alone", stamp(3), nil, stamp(3)},
+	} {
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		dir, _ := stateDir()
+		state := filepath.Join(dir, "last-ok.x.service")
+		if c.saved != "" {
+			os.WriteFile(state, []byte(c.saved+"\n"), 0o644)
+		}
+		got, err := lastOKFrom("x.service", false, c.props)
+		if c.want == "" {
+			if err == nil {
+				t.Errorf("%s: got %v, want an error", c.why, got)
+			}
+			continue
+		}
+		if err != nil || got.UTC().Format(time.RFC3339) != c.want {
+			t.Errorf("%s: got %v %v, want %s", c.why, got, err, c.want)
+		}
+		if data, _ := os.ReadFile(state); strings.TrimSpace(string(data)) != c.want {
+			t.Errorf("%s: state file %q, want %s", c.why, data, c.want)
+		}
+		if left, _ := filepath.Glob(state + ".tmp*"); len(left) != 0 {
+			t.Errorf("%s: temp files left: %v", c.why, left)
+		}
+	}
+}

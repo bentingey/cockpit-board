@@ -93,6 +93,16 @@ func probeHTTP(ctx context.Context, client *http.Client, c config.Check) Result 
 		return r
 	}
 	if c.Field != "" {
+		// A field read from a reply that was cut off, or from part of one, would be judged
+		// on the wrong text: say what went wrong instead of "reply is not JSON".
+		switch {
+		case f.readErr != nil:
+			r.State, r.Detail = FAULT, "reply cut off: "+f.readErr.Error()
+			return r
+		case f.over:
+			r.State, r.Detail = UNKNOWN, fmt.Sprintf("reply is over %d KB", maxBody>>10)
+			return r
+		}
 		return judgeField(c, f.body, r.Latency)
 	}
 	r.State = GO
@@ -102,9 +112,13 @@ func probeHTTP(ctx context.Context, client *http.Client, c config.Check) Result 
 
 // fetched is one GET's answer, before any check judges it. state is set only when the
 // request itself failed.
+// readErr is why the first maxBody bytes of the reply could not be read, and over says the
+// reply is longer than maxBody (body then holds only its start).
 type fetched struct {
 	status  int
 	body    []byte
+	readErr error
+	over    bool
 	latency time.Duration
 	state   State
 	detail  string
@@ -132,7 +146,10 @@ func fetch(ctx context.Context, client *http.Client, target string) fetched {
 		f.detail += ph.where(f.detail)
 		return f
 	}
-	f.body, _ = io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	f.body, f.readErr = io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if len(f.body) > maxBody {
+		f.body, f.over = f.body[:maxBody], true
+	}
 	// Read the rest and throw it away, so the server sees its reply taken to the end.
 	// Hanging up mid-reply logs an error on its side (Caddy: "aborting with incomplete
 	// response") every time the check runs. The check's timeout still bounds this.

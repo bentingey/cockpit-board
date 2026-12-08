@@ -18,7 +18,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -48,9 +47,9 @@ func scrub(args []string) error {
 			problems = append(problems, mount+": "+problem)
 		}
 		state := filepath.Join(dir, "scrub-ok."+url.PathEscape(mount))
-		var saved time.Time
-		if data, err := os.ReadFile(state); err == nil {
-			saved, _ = time.Parse(time.RFC3339, strings.TrimSpace(string(data)))
+		saved, _ := readStamp(state)
+		if saved.After(time.Now()) {
+			saved = time.Time{} // written while the clock was ahead: it would read as a recent scrub
 		}
 		if finished.After(saved) {
 			saved = finished

@@ -266,3 +266,43 @@ func TestHTTPReadsTheWholeReply(t *testing.T) {
 		t.Error("the server never finished writing")
 	}
 }
+
+// A field check on a reply that was cut off is FAULT with the read error, and one on a reply
+// past the 64 KB it reads says so, not "reply is not JSON" (code review 2026-12-07, finding 14).
+func TestHTTPFieldOnACutOrLongReply(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ok", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"v": 1}`)) })
+	mux.HandleFunc("/cut", func(w http.ResponseWriter, r *http.Request) {
+		// The headers promise more than the body holds, then the connection closes.
+		w.Header().Set("Content-Length", "100")
+		w.Write([]byte(`{"v": 1`))
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			conn.Close()
+		}
+	})
+	mux.HandleFunc("/long", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"pad": "` + strings.Repeat("x", 70<<10) + `", "v": 1}`))
+	})
+	mux.HandleFunc("/edge", func(w http.ResponseWriter, r *http.Request) { // exactly 64 KB
+		const tail = `", "v": 1}`
+		w.Write([]byte(`{"pad": "` + strings.Repeat("x", maxBody-len(`{"pad": "`)-len(tail)) + tail))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	for _, tc := range []struct {
+		path   string
+		state  State
+		detail string
+	}{
+		{"/ok", GO, ""},
+		{"/cut", FAULT, "reply cut off: "},
+		{"/long", UNKNOWN, "reply is over 64 KB"},
+		{"/edge", GO, ""},
+	} {
+		r := pull(t, `[{name: A, group: g, http: "`+srv.URL+tc.path+`", field: v, expect: 1}]`)
+		if r.State != tc.state || !strings.Contains(r.Detail, tc.detail) {
+			t.Errorf("%s: got %s %q, want %s %q", tc.path, r.State, r.Detail, tc.state, tc.detail)
+		}
+	}
+}
