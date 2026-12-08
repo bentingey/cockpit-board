@@ -462,16 +462,19 @@ func writeJSON(w http.ResponseWriter, v any) {
 // old is the last cycle" is then the answer's Date header, which a 304 carries too.
 func (s *server) serveBoard(w http.ResponseWriter, r *http.Request) {
 	b := s.board()
-	var v any = b
-	if len(boardExtra) > 0 {
-		extra := map[string]any{}
-		for _, f := range boardExtra {
-			f(s, extra)
-		}
-		v = struct {
-			engine.Board
-			Extra map[string]any `json:"extra,omitempty"`
-		}{b, extra}
+	extra := map[string]any{}
+	for _, f := range boardExtra {
+		f(s, extra)
+	}
+	v := struct {
+		engine.Board
+		// History is "FAILING" while the history's writes keep failing (history.Failures), for
+		// the footer beside HC; empty while they commit.
+		History string         `json:"history,omitempty"`
+		Extra   map[string]any `json:"extra,omitempty"`
+	}{Board: b, Extra: extra}
+	if s.hist.Failures() > 0 {
+		v.History = "FAILING"
 	}
 	body, err := json.Marshal(v)
 	if err != nil {

@@ -221,8 +221,9 @@
   {/if}
 {/if}
 
+<!-- History FAILING shows on a phone too: HC OK is worth the room only at a desk, a failing history everywhere. -->
 <Footer
-  text={ranAt ? `Updated ${dur(now - ranAt)} ago${!phone && board?.heartbeat ? ` · HC ${board.heartbeat}` : ''}${!phone && board?.alerts ? ` · Alerts ${board.alerts.toLowerCase()}` : ''}` : 'No answer yet'}
+  text={ranAt ? `Updated ${dur(now - ranAt)} ago${!phone && board?.heartbeat ? ` · HC ${board.heartbeat}` : ''}${board?.history ? ` · History ${board.history}` : ''}${!phone && board?.alerts ? ` · Alerts ${board.alerts.toLowerCase()}` : ''}` : 'No answer yet'}
 />
 
 <style>

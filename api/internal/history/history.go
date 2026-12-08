@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -88,6 +89,9 @@ type History struct {
 	lastTick   time.Time
 	lastSample time.Time
 	lastPrune  time.Time
+
+	// failures counts Observe's writes that failed in a row; a commit sets it back to 0.
+	failures atomic.Int64
 }
 
 // Open opens (creating if need be) the database at path. ":memory:" works for tests.
@@ -214,12 +218,26 @@ func each(b *engine.Board, fn func(r *engine.Row)) {
 	}
 }
 
+// Failures is how many of Observe's writes in a row have failed: 0 since the last one
+// committed. The footer says "History FAILING" while it is above 0.
+func (h *History) Failures() int64 { return h.failures.Load() }
+
 // Observe records one look at the board: state changes, time in each state since the
 // last look, and (every SampleEvery) numeric values.
 func (h *History) Observe(b engine.Board) error {
-	now := b.GeneratedAt
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if err := h.write(b); err != nil {
+		h.failures.Add(1)
+		return err
+	}
+	h.failures.Store(0)
+	return nil
+}
+
+// write is Observe's one transaction. Callers hold h.mu.
+func (h *History) write(b engine.Board) error {
+	now := b.GeneratedAt
 
 	tx, err := h.db.Begin()
 	if err != nil {
