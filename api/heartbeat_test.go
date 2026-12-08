@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,5 +48,63 @@ func TestSwitchIsOnBeforeTheFirstPing(t *testing.T) {
 	}
 	if h := newHeartbeat(empty); !h.off() {
 		t.Fatal("on with an empty URL file")
+	}
+}
+
+// An OK from a ping long ago is not an OK: once the cycles stop, no ping goes out and the
+// footer must not keep saying HC OK while the mast says Stalled (review finding 9).
+func TestHeartbeatGoesStale(t *testing.T) {
+	hc := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer hc.Close()
+	url := filepath.Join(t.TempDir(), "url")
+	if err := os.WriteFile(url, []byte(hc.URL+"/ping/abc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	h := newHeartbeat(url)
+	h.client = hc.Client()
+	h.every = 30 * time.Second
+	h.now = func() time.Time { return clock }
+
+	h.ping()
+	deadline := time.Now().Add(2 * time.Second)
+	for h.status.Load() != "OK" && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := h.state(); got != "OK" {
+		t.Fatalf("after a good ping: %s", got)
+	}
+	clock = clock.Add(90 * time.Second)
+	if got := h.state(); got != "OK" {
+		t.Errorf("three intervals on: %s, want OK", got)
+	}
+	clock = clock.Add(time.Second)
+	if got := h.state(); got != "STALE" {
+		t.Errorf("over three intervals on: %s, want STALE", got)
+	}
+
+	// The next good ping makes it OK again (once the first has let go of busy).
+	deadline = time.Now().Add(2 * time.Second)
+	for h.busy.Load() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	h.ping()
+	for h.state() != "OK" && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := h.state(); got != "OK" {
+		t.Errorf("after the next ping: %s, want OK", got)
+	}
+
+	// A failing ping stays FAILING however old, and no URL stays OFF.
+	h.status.Store("FAILING")
+	clock = clock.Add(time.Hour)
+	if got := h.state(); got != "FAILING" {
+		t.Errorf("failing: %s", got)
+	}
+	off := newHeartbeat("")
+	off.every = 30 * time.Second
+	if got := off.state(); got != "OFF" {
+		t.Errorf("no URL: %s", got)
 	}
 }

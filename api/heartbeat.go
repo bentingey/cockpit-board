@@ -21,12 +21,20 @@ type heartbeat struct {
 	client *http.Client
 	busy   atomic.Bool
 	status atomic.Value // "OK", "FAILING" or "OFF"
+	// every is the cycle interval: an OK older than three of them reads STALE, because the
+	// cycles that send the pings have stopped. Zero never goes stale.
+	every  time.Duration
+	lastOK atomic.Int64 // unix nanoseconds of the last good ping
+	now    func() time.Time
 }
+
+// staleAfter is how many intervals without a good ping turn OK into STALE.
+const staleAfter = 3
 
 // newHeartbeat reads the ping URL from path, or else from the systemd credential
 // "healthchecks". No URL means the switch is off, which the board's footer shows.
 func newHeartbeat(path string) *heartbeat {
-	h := &heartbeat{client: &http.Client{Timeout: 10 * time.Second}}
+	h := &heartbeat{client: &http.Client{Timeout: 10 * time.Second}, now: time.Now}
 	h.status.Store("OFF")
 	if path == "" {
 		if dir := os.Getenv("CREDENTIALS_DIRECTORY"); dir != "" {
@@ -66,6 +74,7 @@ func (h *heartbeat) ping() {
 			}
 			return
 		}
+		h.lastOK.Store(h.now().UnixNano())
 		if h.status.Swap("OK") != "OK" {
 			log.Printf("heartbeat: ping OK")
 		}
@@ -85,7 +94,16 @@ func pingError(resp *http.Response, err error) string {
 	return "request failed"
 }
 
-func (h *heartbeat) state() string { return h.status.Load().(string) }
+// state is what the footer shows after "HC": OK, FAILING, OFF, or STALE once the last good
+// ping is more than three intervals old (the result of the last ping says nothing once the
+// pings have stopped going out).
+func (h *heartbeat) state() string {
+	s := h.status.Load().(string)
+	if s == "OK" && h.every > 0 && h.now().Sub(time.Unix(0, h.lastOK.Load())) > staleAfter*h.every {
+		return "STALE"
+	}
+	return s
+}
 
 // off says there is no ping URL. state() also reads "OFF" until the first ping, so the
 // board's switch panel must ask this, not state().

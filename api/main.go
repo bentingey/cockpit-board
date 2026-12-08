@@ -106,6 +106,7 @@ func main() {
 	})
 
 	hb := newHeartbeat(*hcFile)
+	hb.every = *interval
 	var e *engine.Engine
 	e, err = engine.New(engine.Options{Path: *checks, Interval: *interval, Spread: *spread, Facts: facts, OnResult: func(r engine.Saved) {
 		if err := hist.SaveResult(r); err != nil {

@@ -167,7 +167,9 @@ says so.
 
 The cockpit can't be the only thing reporting its own health. With `-healthchecks` it pings a
 Healthchecks.io check every cycle, so if the cockpit dies, Healthchecks tells you. Without
-one, the board shows a panel (`cockpit/HEARTBEAT`) saying nothing watches it.
+one, the board shows a panel (`cockpit/HEARTBEAT`) saying nothing watches it. The footer reads `HC STALE`
+once the last good ping is more than three intervals old: the last ping's result says nothing once
+the cycles stop.
 
 ## BACKUPS and SERVICES tabs
 
