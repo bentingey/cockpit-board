@@ -20,7 +20,7 @@ type Board struct {
 	Rows        int            `json:"rows"`
 	IntervalS   float64        `json:"interval_seconds"`
 	Config      ConfigStatus   `json:"config"`
-	Heartbeat   string         `json:"heartbeat,omitempty"` // the Healthchecks.io ping: OK, FAILING or OFF
+	Heartbeat   string         `json:"heartbeat,omitempty"` // the Healthchecks.io ping: OK, FAILING, STALE (no good ping for three intervals) or OFF
 	Alerts      string         `json:"alerts,omitempty"`    // the phone alerts: ON, ON, no token (ntfy refused the token) or OFF
 	Problems    []Problem      `json:"problems"`            // one panel per incident, worst first
 	Dismissed   []Problem      `json:"dismissed"`           // panels the owner dismissed, out of the roll-up
