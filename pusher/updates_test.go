@@ -49,9 +49,9 @@ func TestMacUpdatesSkipsMajor(t *testing.T) {
 	js := `[{"Identifier":"Safari27.2TahoeAuto","Display Name":"Safari","Display Version":"27.2"},
 {"Identifier":"MSU_UPDATE_25G332_patch_26.7.2_minor","Display Name":"macOS Tahoe 26.7.2","Display Version":"26.7.2"},
 {"Identifier":"MSU_UPDATE_26B123_patch_27.2_major","Display Name":"macOS 27.2","Display Version":"27.2"}]`
-	got := macUpdates([]byte(js))
-	if len(got) != 2 || got[0] != "Safari 27.2" || got[1] != "macOS Tahoe 26.7.2" {
-		t.Errorf("got %q", got)
+	got, err := macUpdates([]byte(js))
+	if err != nil || len(got) != 2 || got[0] != "Safari 27.2" || got[1] != "macOS Tahoe 26.7.2" {
+		t.Errorf("got %q %v", got, err)
 	}
 }
 
@@ -102,7 +102,8 @@ func TestUpdatesBadState(t *testing.T) {
 	}
 	b := newBox(t)
 	b.tool("dnf", "exit 0")
-	b.tool("rpm", "exit 1")
+	b.tool("rpm", `echo "kernel-core-7.2.15-200.fc44.x86_64   Tue 03 Nov 2026"`)
+	b.tool("uname", "echo 7.2.15-200.fc44.x86_64")
 	t.Setenv("PATH", filepath.Join(b.home, "bin")+":/usr/bin:/bin")
 	t.Setenv("XDG_STATE_HOME", b.home)
 	const half = `{"checked_at": "2026-11-`
@@ -126,5 +127,75 @@ func TestUpdatesBadState(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(path + ".tmp*"); len(left) != 0 {
 		t.Errorf("temporary files left: %v", left)
+	}
+}
+
+// fakeTools puts shell scripts named by tools on PATH, in front of the real ones.
+func fakeTools(t *testing.T, tools map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range tools {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return dir
+}
+
+// A failed rpm or uname fails the measurement instead of reading as no reboot waiting
+// (code review 2026-12-07, finding 5).
+func TestMeasureDnfReboot(t *testing.T) {
+	const kernels = `echo "kernel-core-7.2.15-200.fc44.x86_64   Tue 03 Nov 2026"`
+	for _, c := range []struct {
+		why, rpm, uname string
+		reboot          string // the note; "error" means the measurement fails
+	}{
+		{"an older kernel running", kernels, "echo 7.2.14-200.fc44.x86_64", "kernel 7.2.15 installed, 7.2.14 running"},
+		{"the newest kernel running", kernels, "echo 7.2.15-200.fc44.x86_64", ""},
+		{"rpm fails", "echo 'error: rpmdb open failed' >&2; exit 1", "echo 7.2.14-200.fc44.x86_64", "error"},
+		{"rpm lists nothing", "exit 0", "echo 7.2.14-200.fc44.x86_64", "error"},
+		{"uname prints nothing", kernels, "exit 0", "error"},
+		{"uname fails", kernels, "exit 1", "error"},
+	} {
+		fakeTools(t, map[string]string{"dnf": "exit 0", "rpm": c.rpm, "uname": c.uname})
+		r, err := measureDnf()
+		switch {
+		case c.reboot == "error" && err == nil:
+			t.Errorf("%s: no error, notes %v", c.why, r.notes)
+		case c.reboot != "error" && (err != nil || r.notes["reboot"] != c.reboot):
+			t.Errorf("%s: reboot %q %v, want %q", c.why, r.notes["reboot"], err, c.reboot)
+		}
+	}
+}
+
+// On a Mac a failed plutil or brew, or a reply that won't parse, fails the measurement; only
+// plutil's missing-key answer reads as no update (code review 2026-12-07, finding 5). The
+// missing-key text is Apple's documented message, not yet read on a real Mac.
+func TestMeasureMacFailures(t *testing.T) {
+	const noKey = `echo "Could not extract value, error: No value at that key path or invalid key path: RecommendedUpdates"`
+	const one = `echo '[{"Identifier":"Safari27.2TahoeAuto","Display Name":"Safari","Display Version":"27.2"}]'`
+	for _, c := range []struct {
+		why, plutil, brew string
+		pending           string // "error" means the measurement fails
+	}{
+		{"one update, two brew packages", one, "echo 'a\nb'", "Safari 27.2; 2 Homebrew packages"},
+		{"no key, on stderr", noKey + " >&2; exit 1", "exit 0", ""},
+		{"no key, on stdout", noKey + "; exit 1", "exit 0", ""},
+		{"plutil fails otherwise", "echo 'Permission denied' >&2; exit 1", "exit 0", "error"},
+		{"plutil prints garbage", "echo 'not json'", "exit 0", "error"},
+		{"brew fails", one, "echo 'Error: oops' >&2; exit 1", "error"},
+	} {
+		dir := fakeTools(t, map[string]string{"plutil": c.plutil, "brew": c.brew})
+		old := brewPath
+		brewPath = filepath.Join(dir, "brew")
+		r, err := measureMac()
+		brewPath = old
+		switch {
+		case c.pending == "error" && err == nil:
+			t.Errorf("%s: no error, notes %v", c.why, r.notes)
+		case c.pending != "error" && (err != nil || r.notes["pending"] != c.pending):
+			t.Errorf("%s: pending %q %v, want %q", c.why, r.notes["pending"], err, c.pending)
+		}
 	}
 }

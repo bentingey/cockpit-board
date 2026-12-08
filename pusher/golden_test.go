@@ -47,8 +47,8 @@ func TestGoldenAptCheck(t *testing.T) {
 
 func TestGoldenMacUpdates(t *testing.T) {
 	// The only update waiting on the Mac is a major macOS: not a backlog.
-	if got := macUpdates(golden(t, "softwareupdate.mac.json")); len(got) != 0 {
-		t.Errorf("major upgrade counted: %v", got)
+	if got, err := macUpdates(golden(t, "softwareupdate.mac.json")); err != nil || len(got) != 0 {
+		t.Errorf("major upgrade counted: %v %v", got, err)
 	}
 }
 

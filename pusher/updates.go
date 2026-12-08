@@ -167,12 +167,21 @@ func measureDnf() (updateReport, error) {
 	if sec > 0 {
 		r.notes["security"] = plural(sec, "security update")
 	}
+	// Without the installed and the running kernel, "no reboot waits" would be a guess: the
+	// measurement fails instead, so the facts read UNKNOWN for this push.
 	out, err := exec.Command("rpm", "-q", "--last", "kernel-core").Output()
-	if err == nil {
-		r.notes["reboot"] = kernelReboot(string(out), uname())
-		if r.notes["reboot"] == "" {
-			delete(r.notes, "reboot")
-		}
+	if err != nil {
+		return r, fmt.Errorf("rpm -q --last kernel-core: %w", err)
+	}
+	if strings.TrimSpace(string(out)) == "" {
+		return r, errors.New("rpm -q --last kernel-core listed no kernel")
+	}
+	running, err := uname()
+	if err != nil {
+		return r, err
+	}
+	if note := kernelReboot(string(out), running); note != "" {
+		r.notes["reboot"] = note
 	}
 	return r, nil
 }
@@ -273,19 +282,33 @@ func parseAptCheck(s string) (all, sec int, ok bool) {
 // count as security updates. macOS has no reboot-pending flag to read.
 func measureMac() (updateReport, error) {
 	r := updateReport{notes: map[string]string{}, measured: []string{"pending", "security"}}
-	out, err := exec.Command("plutil", "-extract", "RecommendedUpdates", "json", "-o", "-",
-		"/Library/Preferences/com.apple.SoftwareUpdate.plist").Output()
+	// A failed tool or a reply that won't parse fails the measurement, so the counts are
+	// never pushed as a clean zero they didn't read.
+	cmd := exec.Command("plutil", "-extract", "RecommendedUpdates", "json", "-o", "-",
+		"/Library/Preferences/com.apple.SoftwareUpdate.plist")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	var names []string
-	if err == nil {
-		names = macUpdates(out)
+	switch {
+	case err != nil && plutilNoKey(string(out)+stderr.String()):
+		// No RecommendedUpdates key: macOS has no update waiting.
+	case err != nil:
+		return r, fmt.Errorf("plutil RecommendedUpdates: %w: %s", err, strings.TrimSpace(string(out)+stderr.String()))
+	default:
+		if names, err = macUpdates(out); err != nil {
+			return r, err
+		}
 	}
 	brew := 0
-	if fileExists("/opt/homebrew/bin/brew") {
-		cmd := exec.Command("/opt/homebrew/bin/brew", "outdated", "--quiet")
+	if fileExists(brewPath) {
+		cmd := exec.Command(brewPath, "outdated", "--quiet")
 		cmd.Env = append(os.Environ(), "HOMEBREW_NO_AUTO_UPDATE=1", "HOMEBREW_NO_ANALYTICS=1")
-		if out, err := cmd.Output(); err == nil {
-			brew = len(strings.Fields(string(out)))
+		out, err := cmd.Output()
+		if err != nil {
+			return r, fmt.Errorf("brew outdated: %w", err)
 		}
+		brew = len(strings.Fields(string(out)))
 	}
 	var parts []string
 	if len(names) > 0 {
@@ -301,14 +324,24 @@ func measureMac() (updateReport, error) {
 	return r, nil
 }
 
-func macUpdates(plistJSON []byte) []string {
+// brewPath is where Homebrew lives on an Apple silicon Mac (a test points it elsewhere).
+var brewPath = "/opt/homebrew/bin/brew"
+
+// plutilNoKey says plutil's answer is that the key is absent, which is how macOS says no
+// update waits. Its text, from Apple's plutil (exit 1): "Could not extract value, error: No
+// value at that key path or invalid key path: RecommendedUpdates". Not yet read on a real Mac.
+func plutilNoKey(answer string) bool {
+	return strings.Contains(answer, "No value at that key path")
+}
+
+func macUpdates(plistJSON []byte) ([]string, error) {
 	var list []struct {
 		Identifier string `json:"Identifier"`
 		Name       string `json:"Display Name"`
 		Version    string `json:"Display Version"`
 	}
-	if json.Unmarshal(plistJSON, &list) != nil {
-		return nil
+	if err := json.Unmarshal(plistJSON, &list); err != nil {
+		return nil, fmt.Errorf("plutil's RecommendedUpdates won't parse: %w", err)
 	}
 	var names []string
 	for _, u := range list {
@@ -321,7 +354,7 @@ func macUpdates(plistJSON []byte) []string {
 		}
 		names = append(names, name)
 	}
-	return names
+	return names, nil
 }
 
 func summary(all, sec int) string {
@@ -485,12 +518,16 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
-func uname() string {
+// uname is the running kernel's release, from uname -r.
+func uname() (string, error) {
 	out, err := exec.Command("uname", "-r").Output()
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("uname -r: %w", err)
 	}
-	return strings.TrimSpace(string(out))
+	if r := strings.TrimSpace(string(out)); r != "" {
+		return r, nil
+	}
+	return "", errors.New("uname -r printed nothing")
 }
 
 func uniq(xs []string) []string {
