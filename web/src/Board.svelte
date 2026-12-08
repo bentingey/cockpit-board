@@ -310,11 +310,12 @@
 
   /* Minecraft folded: one line, the counts in grey. */
   .mcline { flex-direction: row; align-items: center; gap: var(--s3); min-height: 30px; margin: 0; border-bottom: 1px solid var(--line); }
-  .mccounts { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: var(--t-dense); color: var(--dim); }
-  .mccounts a { position: relative; color: inherit; text-decoration: none; }
+  /* Many servers or long names wrap to a second line, a name and its count kept together, so a phone never scrolls sideways. */
+  .mccounts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) 6px; min-width: 0; font-family: var(--mono); font-size: var(--t-dense); color: var(--dim); }
+  .mccounts a { position: relative; color: inherit; text-decoration: none; white-space: nowrap; }
   .mcname { font-family: var(--sans); }
   @media (hover: hover) { .mccounts a:hover { color: var(--text); } }
-  @media (pointer: coarse) { .mcline { min-height: var(--tap); } .mccounts a::after { content: ''; position: absolute; inset: -14px -8px; } }
+  @media (pointer: coarse) { .mcline { min-height: var(--tap); } .mccounts { row-gap: var(--s5); } .mccounts a::after { content: ''; position: absolute; inset: -14px -8px; } }
 
   /* A narrow desktop window, one column wide: tighter rows, so more of the board fits.
      Type sizes stay. */

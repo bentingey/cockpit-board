@@ -24,9 +24,9 @@
     }
   }
 
-  // Details: each failing check in plain words and when the problem started, in place of the
-  // body, which says the same again. Under it,
-  // closed, the agent brief (the technical write-up an agent gets): each check's raw error
+  // Details: each failing check in plain words and when the problem started, under the body,
+  // which stays (it says what the checks do not: how long it has been down, when it tries next).
+  // Under them, closed, the agent brief (the technical write-up an agent gets): each check's raw error
   // and value, the logs to look at, recent changes. Copy puts the brief on the clipboard.
   let details = $state({}); // row -> true while open
   let briefs = $state({}); // row -> { text, error } while open; both '' while loading
@@ -111,7 +111,7 @@
         <span class="when num" title={exact(at)}>{ago(now - at, now)}</span>
       </div>
       <div class="head">{p.head}</div>
-      {#if p.body && !details[p.row]}<div class="body" class:hid={all && long[p.row] && !details[p.row]} use:measure={[p.row, p.body]}>{p.body}</div>{/if}
+      {#if p.body}<div class="body" class:hid={all && long[p.row] && !details[p.row]} use:measure={[p.row, p.body]}>{p.body}</div>{/if}
       <div class="foot">
         <button class="btn ghost more" type="button" aria-expanded={!!details[p.row]} onclick={() => toggle(p.row)}>
           Details
