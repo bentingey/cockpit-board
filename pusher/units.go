@@ -295,7 +295,7 @@ func dockerCommand(args ...string) *exec.Cmd {
 }
 
 // dockerUnits lists containers, if Docker is here and the user may ask it. No docker
-// command, or a user Docker refuses (not in the docker group, and COCKPIT_DOCKER unset: benpc),
+// command, or a user Docker refuses (not in the docker group, and COCKPIT_DOCKER unset),
 // is no containers. A Docker that is here and fails (its daemon down, sudo refused) is an
 // error, so its containers don't quietly leave the list.
 func dockerUnits() ([]unit, error) {

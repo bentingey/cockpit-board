@@ -104,9 +104,10 @@ func (e *Engine) services(now time.Time) Services {
 		}
 		// A unit a check names that the push left out reads "missing": a failed systemctl or
 		// docker call drops units from the list, and they must not just vanish. Only a whole
-		// list says so: the push cuts a long one (its value is the full count), and a name
-		// with a systemd type suffix (brain.socket) is one the push never lists.
-		if n, err := strconv.Atoi(valueText(f.Value)); err == nil && n == len(f.List) {
+		// list whose note names a failure says so: the push cuts a long one (its value is the
+		// full count), it never lists a unit a package installed (smbd, dhcpcd), and a name with
+		// a systemd type suffix (brain.socket) is one it never lists either.
+		if n, err := strconv.Atoi(valueText(f.Value)); err == nil && n == len(f.List) && strings.Contains(f.Note, ";") {
 			for name, row := range covered[m] {
 				if !listed[name] && !hasUnitSuffix(name) {
 					mu.Units = append(mu.Units, Unit{Name: name, State: "missing", Row: row})

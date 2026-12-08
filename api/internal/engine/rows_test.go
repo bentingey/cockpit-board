@@ -433,15 +433,17 @@ func TestServicesMissingUnits(t *testing.T) {
 	for _, c := range []struct {
 		why   string
 		count any
+		note  string
 		lines []string
 		want  string // name:state:row, in order
 	}{
-		{"all listed", "3", []string{"app\tup\t", "db\tup\t", "worker\tup\t"}, "app:up:APP db:up:APP worker:up:APP"},
-		{"docker's units dropped", "2", []string{"app\tup\t", "stray\tup\t"}, "app:up:APP db:missing:APP stray:up: worker:missing:APP"},
-		{"a count as a JSON number", float64(1), []string{"app\tup\t"}, "app:up:APP db:missing:APP worker:missing:APP"},
-		{"a cut list", "50", []string{"app\tup\t"}, "app:up:APP"},
+		{"all listed", "3", "services and jobs", []string{"app\tup\t", "db\tup\t", "worker\tup\t"}, "app:up:APP db:up:APP worker:up:APP"},
+		{"docker's units dropped", "2", "services and jobs; docker ps: exit status 1", []string{"app\tup\t", "stray\tup\t"}, "app:up:APP db:missing:APP stray:up: worker:missing:APP"},
+		{"a count as a JSON number", float64(1), "services and jobs; docker ps: exit status 1", []string{"app\tup\t"}, "app:up:APP db:missing:APP worker:missing:APP"},
+		{"a cut list", "50", "services and jobs; docker ps: exit status 1", []string{"app\tup\t"}, "app:up:APP"},
+		{"a package unit the push never lists, nothing failed", "1", "services and jobs", []string{"app\tup\t"}, "app:up:APP"},
 	} {
-		e.Facts().Replace("server", map[string]any{"x": "1", "units": c.count}, nil, map[string][]string{"units": c.lines}, clk.now(), time.Minute)
+		e.Facts().Replace("server", map[string]any{"x": "1", "units": c.count}, map[string]string{"units": c.note}, map[string][]string{"units": c.lines}, clk.now(), time.Minute)
 		s := e.Services()
 		var got []string
 		for _, u := range s.Machines[0].Units {
