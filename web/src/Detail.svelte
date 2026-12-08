@@ -8,14 +8,20 @@
   let error = $state('');
   let lastOk = $state(0);
 
+  // The row this answer is for: one that lands after the page moved to another row is dropped,
+  // so row A's checks never show under row B's name.
   async function load() {
+    const want = id;
     try {
-      const r = await fetch(`/api/rows/${apiPath(id)}`, { cache: 'no-store' });
+      const r = await fetch(`/api/rows/${apiPath(want)}`, { cache: 'no-store' });
       if (!r.ok) throw new Error(`${r.status} ${(await r.text()).trim()}`);
-      data = await r.json();
+      const got = await r.json();
+      if (want !== id) return;
+      data = got;
       lastOk = Date.now();
       error = '';
     } catch (e) {
+      if (want !== id) return;
       error = String(e.message || e);
     }
   }
