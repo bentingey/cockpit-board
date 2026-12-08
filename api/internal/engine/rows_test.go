@@ -420,6 +420,42 @@ func TestServices(t *testing.T) {
 	}
 }
 
+// A unit a check names that a whole push left out reads "missing" under its row; a cut list
+// (the count is more than its lines) and a name with a unit type suffix add nothing (code
+// review 2026-12-07, finding 7).
+func TestServicesMissingUnits(t *testing.T) {
+	e, clk, _ := newEngine(t, `
+- name: APP
+  group: apps
+  checks:
+    - {name: page, from: server, fact: x, units: [app, worker, db, app.socket]}
+`, probeBy(nil, nil))
+	for _, c := range []struct {
+		why   string
+		count any
+		lines []string
+		want  string // name:state:row, in order
+	}{
+		{"all listed", "3", []string{"app\tup\t", "db\tup\t", "worker\tup\t"}, "app:up:APP db:up:APP worker:up:APP"},
+		{"docker's units dropped", "2", []string{"app\tup\t", "stray\tup\t"}, "app:up:APP db:missing:APP stray:up: worker:missing:APP"},
+		{"a count as a JSON number", float64(1), []string{"app\tup\t"}, "app:up:APP db:missing:APP worker:missing:APP"},
+		{"a cut list", "50", []string{"app\tup\t"}, "app:up:APP"},
+	} {
+		e.Facts().Replace("server", map[string]any{"x": "1", "units": c.count}, nil, map[string][]string{"units": c.lines}, clk.now(), time.Minute)
+		s := e.Services()
+		var got []string
+		for _, u := range s.Machines[0].Units {
+			got = append(got, u.Name+":"+u.State+":"+u.Row)
+		}
+		if strings.Join(got, " ") != c.want {
+			t.Errorf("%s: got %q, want %q", c.why, strings.Join(got, " "), c.want)
+		}
+		if c.why == "docker's units dropped" && s.NoRow != 1 {
+			t.Errorf("%s: no row %d, want 1 (a missing unit has its row)", c.why, s.NoRow)
+		}
+	}
+}
+
 // A health reply that is stale or can't deliver answers 503, and the plain checks fault
 // on the status.
 func TestAppAlertStatus(t *testing.T) {

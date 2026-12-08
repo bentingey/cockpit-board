@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -36,6 +37,7 @@ func units(args []string) error {
 		return fmt.Errorf("usage: units [--label PREFIX[=NAME]]...")
 	}
 	var list []unit
+	var failed []error // a tool that is here but failed: its units are missing from the list
 	if runtime.GOOS == "darwin" {
 		var err error
 		if list, err = launchdJobs(); err != nil {
@@ -44,16 +46,31 @@ func units(args []string) error {
 	} else {
 		home, _ := os.UserHomeDir()
 		for _, user := range []bool{false, true} {
-			list = append(list, systemdUnits(user, home)...)
+			got, err := systemdUnits(user, home)
+			if err != nil {
+				failed = append(failed, err)
+			}
+			list = append(list, got...)
 		}
-		list = append(list, dockerUnits()...)
+		got, err := dockerUnits()
+		if err != nil {
+			failed = append(failed, err)
+		}
+		list = append(list, got...)
 	}
 	if len(list) == 0 {
-		return fmt.Errorf("no units found")
+		return errors.Join(append([]error{errors.New("no units found")}, failed...)...)
 	}
 	list = dedupe(list)
+	// What was read is still printed, so the units that did answer stay on the SERVICES tab and
+	// the cockpit marks the ones a check names but the list lacks as missing. The exit status
+	// and the note say the list is short.
 	fmt.Println(len(list))
-	fmt.Println("services and jobs")
+	note := "services and jobs"
+	if len(failed) > 0 {
+		note += "; " + strings.ReplaceAll(errors.Join(failed...).Error(), "\n", "; ")
+	}
+	fmt.Println(note)
 	for _, u := range list {
 		since := ""
 		if !u.since.IsZero() {
@@ -61,7 +78,7 @@ func units(args []string) error {
 		}
 		fmt.Printf("%s\t%s\t%s\n", u.name, u.state, since)
 	}
-	return nil
+	return errors.Join(failed...)
 }
 
 // dedupe keeps one line per name, sorted: a disabled system unit and the user unit that
@@ -99,16 +116,27 @@ func systemctl(user bool, args ...string) ([]byte, error) {
 // systemdUnits lists the units the owner installed: those whose unit file lives in
 // /etc/systemd/system (system) or ~/.config/systemd/user, or that a Podman quadlet in
 // ~/.config/containers/systemd generated (user). A machine without a user manager
-// (a server without linger) has no user units.
-func systemdUnits(user bool, home string) []unit {
+// (a server without linger) has no user units, and one without systemctl none at all;
+// any other failure is an error, so a short list is not taken for a whole one.
+func systemdUnits(user bool, home string) ([]unit, error) {
+	if _, err := exec.LookPath("systemctl"); err != nil {
+		return nil, nil
+	}
+	manager := "systemctl"
+	if user {
+		manager = "systemctl --user"
+	}
 	names := map[string]bool{}
-	for _, args := range [][]string{
+	for i, args := range [][]string{
 		{"list-units", "--all", "--type=service,timer", "--no-legend", "--plain"},
 		{"list-unit-files", "--type=service,timer", "--no-legend"},
 	} {
 		out, err := systemctl(user, args...)
+		if err != nil && user && i == 0 {
+			return nil, nil // no user manager
+		}
 		if err != nil {
-			return nil
+			return nil, fmt.Errorf("%s %s: %w", manager, args[0], err)
 		}
 		for _, line := range strings.Split(string(out), "\n") {
 			f := strings.Fields(line)
@@ -118,7 +146,7 @@ func systemdUnits(user bool, home string) []unit {
 		}
 	}
 	if len(names) == 0 {
-		return nil
+		return nil, nil
 	}
 	list := make([]string, 0, len(names))
 	for n := range names {
@@ -129,13 +157,13 @@ func systemdUnits(user bool, home string) []unit {
 		"Id,FragmentPath,SourcePath,Type,ActiveState,SubState,Result,UnitFileState,ActiveEnterTimestamp,InactiveEnterTimestamp,ExecMainExitTimestamp"},
 		list...)...)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("%s show: %w", manager, err)
 	}
 	dirs := []string{"/etc/systemd/system/"}
 	if user {
 		dirs = []string{filepath.Join(home, ".config/systemd/user") + "/", filepath.Join(home, ".config/containers/systemd") + "/"}
 	}
-	return fromShow(out, dirs)
+	return fromShow(out, dirs), nil
 }
 
 // fromShow turns systemctl show's blocks into units, keeping those whose unit file (or
@@ -266,21 +294,49 @@ func dockerCommand(args ...string) *exec.Cmd {
 	return exec.Command("docker", args...)
 }
 
-// dockerUnits lists containers, if Docker is here and the user may ask it.
-func dockerUnits() []unit {
-	out, err := dockerCommand("ps", "-a", "--format", "{{.Names}}").Output()
+// dockerUnits lists containers, if Docker is here and the user may ask it. No docker
+// command, or a user Docker refuses (not in the docker group, and COCKPIT_DOCKER unset: benpc),
+// is no containers. A Docker that is here and fails (its daemon down, sudo refused) is an
+// error, so its containers don't quietly leave the list.
+func dockerUnits() ([]unit, error) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		return nil, nil
+	}
+	var stderr strings.Builder
+	ps := dockerCommand("ps", "-a", "--format", "{{.Names}}")
+	ps.Stderr = &stderr
+	out, err := ps.Output()
 	if err != nil {
-		return nil
+		if os.Getenv("COCKPIT_DOCKER") != "sudo" && strings.Contains(strings.ToLower(stderr.String()), "permission denied") {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("docker ps: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	names := strings.Fields(string(out))
 	if len(names) == 0 {
-		return nil
+		return nil, nil
 	}
-	out, err = dockerCommand(append([]string{"inspect", "--format", "{{.Name}}\t{{.State.Status}}\t{{.State.StartedAt}}\t{{.State.FinishedAt}}\t{{.State.ExitCode}}\t{{.State.OOMKilled}}"}, names...)...).Output()
-	if err != nil {
-		return nil
+	stderr.Reset()
+	inspect := dockerCommand(append([]string{"inspect", "--format", "{{.Name}}\t{{.State.Status}}\t{{.State.StartedAt}}\t{{.State.FinishedAt}}\t{{.State.ExitCode}}\t{{.State.OOMKilled}}"}, names...)...)
+	inspect.Stderr = &stderr
+	out, err = inspect.Output()
+	if err != nil && !onlyGone(stderr.String()) {
+		return nil, fmt.Errorf("docker inspect: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	return dockerStates(string(out))
+	// A container removed between ps and inspect fails inspect for it alone; the rest answered.
+	return dockerStates(string(out)), nil
+}
+
+// onlyGone says every line of docker inspect's complaint is about a container that no longer
+// exists ("Error: No such object: NAME").
+func onlyGone(stderr string) bool {
+	stderr = strings.TrimSpace(stderr)
+	for _, l := range strings.Split(stderr, "\n") {
+		if !strings.Contains(l, "No such object") && !strings.Contains(l, "No such container") {
+			return false
+		}
+	}
+	return stderr != ""
 }
 
 // dockerStates reads docker inspect's lines (name, status, started, finished, exit code,

@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -28,7 +30,7 @@ type MachineUnits struct {
 
 type Unit struct {
 	Name  string     `json:"name"`
-	State string     `json:"state"` // up, ok, failed, down, running, off
+	State string     `json:"state"` // up, ok, failed, down, running, waiting, idle, off, or missing
 	Since *time.Time `json:"since,omitempty"`
 	Row   string     `json:"row"` // the row that covers it, "" for none
 }
@@ -77,6 +79,7 @@ func (e *Engine) services(now time.Time) Services {
 			continue
 		}
 		mu := MachineUnits{Name: m, Asleep: e.asleep[m], Stale: !e.facts.fresh(m, now), Units: []Unit{}}
+		listed := map[string]bool{}
 		for _, line := range f.List {
 			cells := strings.Split(line, "\t")
 			if cells[0] == "" {
@@ -96,10 +99,35 @@ func (e *Engine) services(now time.Time) Services {
 			if u.Row == "" && u.State != "off" && u.State != "idle" {
 				mu.NoRow++
 			}
+			listed[u.Name] = true
 			mu.Units = append(mu.Units, u)
+		}
+		// A unit a check names that the push left out reads "missing": a failed systemctl or
+		// docker call drops units from the list, and they must not just vanish. Only a whole
+		// list says so: the push cuts a long one (its value is the full count), and a name
+		// with a systemd type suffix (brain.socket) is one the push never lists.
+		if n, err := strconv.Atoi(valueText(f.Value)); err == nil && n == len(f.List) {
+			for name, row := range covered[m] {
+				if !listed[name] && !hasUnitSuffix(name) {
+					mu.Units = append(mu.Units, Unit{Name: name, State: "missing", Row: row})
+				}
+			}
+			sort.SliceStable(mu.Units, func(i, j int) bool { return mu.Units[i].Name < mu.Units[j].Name })
 		}
 		out.NoRow += mu.NoRow
 		out.Machines = append(out.Machines, mu)
 	}
 	return out
+}
+
+// hasUnitSuffix says a name carries a systemd unit type (brain.socket, apt-daily.timer). The
+// push lists a service or timer by its bare name and a container by its own, so such a name
+// is never in its list.
+func hasUnitSuffix(name string) bool {
+	for _, t := range []string{".service", ".timer", ".socket", ".path", ".mount", ".automount", ".target", ".slice", ".scope", ".swap", ".device"} {
+		if strings.HasSuffix(name, t) {
+			return true
+		}
+	}
+	return false
 }

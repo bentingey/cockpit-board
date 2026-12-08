@@ -98,3 +98,105 @@ func TestDockerCommandSudo(t *testing.T) {
 		t.Errorf("sudo: %v", got)
 	}
 }
+
+// onlyTools makes PATH hold only the given stand-ins, so a real docker or systemctl on the
+// machine running the tests is not found.
+func onlyTools(t *testing.T, tools map[string]string) {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range tools {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+}
+
+// A Docker that is here but fails is an error; no docker, or one that refuses this user
+// without COCKPIT_DOCKER=sudo, is no containers (code review 2026-12-07, finding 7).
+func TestDockerUnitsFailures(t *testing.T) {
+	const inspectOK = `printf '/a\trunning\t2026-12-01T00:00:00Z\t0001-01-01T00:00:00Z\t0\tfalse\n'`
+	const ps = `[ "$1" = ps ] && { echo a; echo b; exit 0; }; `
+	for _, c := range []struct {
+		why    string
+		tools  map[string]string
+		sudo   bool
+		units  int
+		failed bool
+	}{
+		{"no docker", map[string]string{}, false, 0, false},
+		{"this user may not ask it", map[string]string{"docker": "echo 'permission denied while trying to connect to the docker API at unix:///var/run/docker.sock' >&2; exit 1"}, false, 0, false},
+		{"its daemon is down", map[string]string{"docker": "echo 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?' >&2; exit 1"}, false, 0, true},
+		{"sudo refuses", map[string]string{"docker": "exit 0", "sudo": "echo 'sudo: a password is required' >&2; exit 1"}, true, 0, true},
+		{"denied through sudo", map[string]string{"docker": "exit 0", "sudo": "echo 'permission denied' >&2; exit 1"}, true, 0, true},
+		{"one container went between ps and inspect", map[string]string{"docker": ps + inspectOK + "; echo 'Error: No such object: b' >&2; exit 1"}, false, 1, false},
+		{"inspect fails", map[string]string{"docker": ps + "echo 'Error response from daemon: boom' >&2; exit 1"}, false, 0, true},
+		{"all answer", map[string]string{"docker": ps + inspectOK}, false, 1, false},
+	} {
+		onlyTools(t, c.tools)
+		t.Setenv("COCKPIT_DOCKER", map[bool]string{true: "sudo", false: ""}[c.sudo])
+		got, err := dockerUnits()
+		if (err != nil) != c.failed || len(got) != c.units {
+			t.Errorf("%s: %d units, error %v; want %d units, error %v", c.why, len(got), err, c.units, c.failed)
+		}
+	}
+}
+
+// systemctl failing is an error, except for a missing user manager (a server without linger)
+// or no systemctl at all (code review 2026-12-07, finding 7).
+func TestSystemdUnitsFailures(t *testing.T) {
+	show := `printf 'Id=a.service\nFragmentPath=/etc/systemd/system/a.service\nActiveState=active\nUnitFileState=enabled\n'`
+	script := func(listUnits, listFiles, showPart string) string {
+		return `[ "$1" = --user ] && shift
+case $1 in
+list-units) ` + listUnits + ` ;;
+list-unit-files) ` + listFiles + ` ;;
+show) ` + showPart + ` ;;
+esac`
+	}
+	ok := script("echo 'a.service loaded active running A'", "echo 'a.service enabled enabled'", show)
+	for _, c := range []struct {
+		why    string
+		tools  map[string]string
+		user   bool
+		units  int
+		failed bool
+	}{
+		{"no systemctl", map[string]string{}, false, 0, false},
+		{"system, all answer", map[string]string{"systemctl": ok}, false, 1, false},
+		{"no user manager", map[string]string{"systemctl": script("exit 1", "exit 1", "exit 1")}, true, 0, false},
+		{"system list-units fails", map[string]string{"systemctl": script("exit 1", "exit 0", show)}, false, 0, true},
+		{"user list-unit-files fails", map[string]string{"systemctl": script("echo 'a.service loaded active running A'", "exit 1", show)}, true, 0, true},
+		{"show fails", map[string]string{"systemctl": script("echo 'a.service loaded active running A'", "exit 0", "exit 1")}, false, 0, true},
+	} {
+		onlyTools(t, c.tools)
+		got, err := systemdUnits(c.user, t.TempDir())
+		if (err != nil) != c.failed || len(got) != c.units {
+			t.Errorf("%s: %d units, error %v; want %d units, error %v", c.why, len(got), err, c.units, c.failed)
+		}
+	}
+}
+
+// With Docker down, units still prints the systemd units it read, says what failed in its
+// note, and exits with the error (code review 2026-12-07, finding 7).
+func TestUnitsPrintsWhatAnsweredAndFails(t *testing.T) {
+	onlyTools(t, map[string]string{
+		"systemctl": `[ "$1" = --user ] && exit 1
+case $1 in
+list-units) echo 'a.service loaded active running A' ;;
+list-unit-files) echo 'a.service enabled enabled' ;;
+show) printf 'Id=a.service\nFragmentPath=/etc/systemd/system/a.service\nActiveState=active\nUnitFileState=enabled\n' ;;
+esac`,
+		"docker": "echo 'Cannot connect to the Docker daemon' >&2; exit 1",
+	})
+	t.Setenv("COCKPIT_DOCKER", "")
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	got, err := capture(t, func() error { return units(nil) })
+	lines := strings.Split(got, "\n")
+	if err == nil || !strings.Contains(err.Error(), "docker ps") {
+		t.Errorf("err = %v, want docker ps's failure", err)
+	}
+	if len(lines) != 3 || lines[0] != "1" || !strings.Contains(lines[1], "docker ps") || !strings.HasPrefix(lines[2], "a\tup") {
+		t.Errorf("printed %q", got)
+	}
+}

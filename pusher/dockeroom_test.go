@@ -29,7 +29,11 @@ END
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
 	t.Setenv("COCKPIT_DOCKER", "")
 	got := map[string]string{}
-	for _, u := range dockerUnits() {
+	units, err := dockerUnits()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range units {
 		got[u.name] = u.state
 	}
 	for name, want := range map[string]string{"oom": "failed", "stopped": "off", "crashed": "failed", "termed": "off"} {
