@@ -32,10 +32,13 @@ import (
 
 // Limits on one push.
 const (
-	MaxBody     = 64 << 10
-	MaxFacts    = 200
-	MaxNote     = 200 // bytes; longer notes and list lines are cut
-	MaxList     = 40  // lines; the rest are dropped
+	MaxBody  = 64 << 10
+	MaxFacts = 200
+	MaxNote  = 200 // bytes; longer notes and list lines are cut
+	// MaxList is lines per list; the rest are dropped. A machine's units list is one line per
+	// service or job; a busy server sends 50 to 60 or more (2026-12-08), so 200 leaves room. A full
+	// list of full lines (40 KB) still fits in MaxBody.
+	MaxList     = 200
 	MinInterval = 10 * time.Second
 	// MaxInterval bounds how long a dead machine can read GO: its facts go stale after
 	// three of its own intervals (engine.StaleAfterPushes).

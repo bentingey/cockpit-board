@@ -79,6 +79,45 @@ func TestPush(t *testing.T) {
 	}
 }
 
+func TestPushListCap(t *testing.T) {
+	store := engine.NewFactStore()
+	h := Handler(store, func(context.Context, string) (string, string, error) {
+		return "gamebox", "nGAMEBOX001CNTRL", nil
+	}, func(string) bool { return true }, admitOf, time.Now, t.Logf)
+	list := func(n int) string {
+		lines := make([]string, n)
+		for i := range lines {
+			lines[i] = fmt.Sprintf(`"unit-%03d running"`, i)
+		}
+		return strings.Join(lines, ",")
+	}
+
+	// A machine with many services keeps them all: the old cap of 40 hid every unit past the 40th.
+	if w := post(t, h, `{"interval": "1m", "facts": {"units": "ok"}, "lists": {"units": [`+list(120)+`]}}`); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if f, _ := store.Get("gamebox", "units"); len(f.List) != 120 || f.List[119] != "unit-119 running" {
+		t.Errorf("kept %d lines, want all 120", len(f.List))
+	}
+
+	// A list past the cap is cut to MaxList lines, and the body still fits in MaxBody.
+	body := `{"interval": "1m", "facts": {"units": "ok"}, "lists": {"units": [` + list(MaxList+50) + `]}}`
+	if len(body) > MaxBody {
+		t.Fatalf("test body is %d bytes, over MaxBody", len(body))
+	}
+	if w := post(t, h, body); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if f, _ := store.Get("gamebox", "units"); len(f.List) != MaxList {
+		t.Errorf("kept %d lines, want MaxList (%d)", len(f.List), MaxList)
+	}
+
+	// MaxList full-length lines fit in one push.
+	if MaxList*(MaxNote+3) > MaxBody {
+		t.Errorf("MaxList lines of MaxNote bytes (%d) don't fit in MaxBody (%d)", MaxList*(MaxNote+3), MaxBody)
+	}
+}
+
 func TestPushTakesTheLongestInterval(t *testing.T) {
 	h := Handler(engine.NewFactStore(), func(context.Context, string) (string, string, error) { return "laptop", "nLAPTOP0001CNTRL", nil },
 		func(string) bool { return true }, admitOf, time.Now, t.Logf)
